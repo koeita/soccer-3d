@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ArticulatedHuman, createFootballer } from './humanoid';
 import { PITCH_BOUNDS } from './types';
 
 export class Player {
@@ -7,81 +8,27 @@ export class Player {
   public readonly velocity = new THREE.Vector3();
   public facingAngle = 0; // 0 = facing -Z (toward goal)
 
-  private leftLeg: THREE.Mesh;
-  private rightLeg: THREE.Mesh;
-  private leftArm: THREE.Mesh;
-  private rightArm: THREE.Mesh;
+  private human: ArticulatedHuman;
   private aimArrow: THREE.Group;
 
   private runPhase = 0;
+  private idleTime = 0;
   private kickAnimTimer = 0;
 
   constructor(scene: THREE.Scene) {
-    const jerseyMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55 });
-    const shortsMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2c6a0, roughness: 0.6 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.8 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.4 });
-    const sockMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.7 });
-
-    // Torso
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.7, 0.3), jerseyMat);
-    torso.position.y = 1.15;
-    torso.castShadow = true;
-    this.group.add(torso);
-
-    // Shorts
-    const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.28), shortsMat);
-    shorts.position.y = 0.68;
-    shorts.castShadow = true;
-    this.group.add(shorts);
-
-    // Head + hair
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 16), skinMat);
-    head.position.y = 1.74;
-    head.castShadow = true;
-    this.group.add(head);
-
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.215, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      hairMat
-    );
-    hair.position.y = 1.77;
-    this.group.add(hair);
-
-    // Legs (pivot at hip)
-    const legGeo = new THREE.CylinderGeometry(0.085, 0.072, 0.64, 10);
-    legGeo.translate(0, -0.32, 0);
-
-    this.leftLeg = new THREE.Mesh(legGeo, sockMat);
-    this.leftLeg.position.set(-0.14, 0.64, 0);
-    this.leftLeg.castShadow = true;
-    const leftBoot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.26), bootMat);
-    leftBoot.position.set(0, -0.6, -0.05);
-    this.leftLeg.add(leftBoot);
-    this.group.add(this.leftLeg);
-
-    this.rightLeg = new THREE.Mesh(legGeo, sockMat);
-    this.rightLeg.position.set(0.14, 0.64, 0);
-    this.rightLeg.castShadow = true;
-    const rightBoot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.26), bootMat);
-    rightBoot.position.set(0, -0.6, -0.05);
-    this.rightLeg.add(rightBoot);
-    this.group.add(this.rightLeg);
-
-    // Arms (pivot at shoulder)
-    const armGeo = new THREE.CylinderGeometry(0.068, 0.06, 0.56, 10);
-    armGeo.translate(0, -0.26, 0);
-
-    this.leftArm = new THREE.Mesh(armGeo, jerseyMat);
-    this.leftArm.position.set(-0.35, 1.44, 0);
-    this.leftArm.castShadow = true;
-    this.group.add(this.leftArm);
-
-    this.rightArm = new THREE.Mesh(armGeo, jerseyMat);
-    this.rightArm.position.set(0.35, 1.44, 0);
-    this.rightArm.castShadow = true;
-    this.group.add(this.rightArm);
+    this.human = createFootballer({
+      primary: '#2563eb',
+      secondary: '#1e3a8a',
+      shorts: 0xf8fafc,
+      socks: '#1d4ed8',
+      sockStripe: '#ffffff',
+      boot: 0x0f172a,
+      bootAccent: 0x38bdf8,
+      skin: 0xf0c29e,
+      hair: 0x1c1917,
+      number: '10',
+    });
+    this.group.add(this.human.root);
 
     // Ground aim indicator arrow (points toward -Z in local space)
     this.aimArrow = new THREE.Group();
@@ -112,7 +59,7 @@ export class Player {
   }
 
   public triggerKickAnimation(): void {
-    this.kickAnimTimer = 0.28;
+    this.kickAnimTimer = 0.34;
   }
 
   public setAimVisible(visible: boolean, powerRatio = 0): void {
@@ -145,7 +92,6 @@ export class Player {
       const nx = moveInputX / inputLen;
       const nz = moveInputZ / inputLen;
 
-      // Convert camera-relative input into world space
       const cos = Math.cos(cameraYaw);
       const sin = Math.sin(cameraYaw);
       const worldX = nx * cos + nz * sin;
@@ -158,7 +104,6 @@ export class Player {
       this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, Math.min(1, accel * dt));
       this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, Math.min(1, accel * dt));
 
-      // Smoothly rotate facing angle toward movement direction
       const targetAngle = Math.atan2(-worldX, -worldZ);
       let diff = targetAngle - this.facingAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -184,28 +129,103 @@ export class Player {
     this.group.position.copy(this.position);
     this.group.rotation.y = this.facingAngle;
 
-    // Limb animation
+    this.updatePose(dt);
+  }
+
+  private updatePose(dt: number): void {
+    const h = this.human;
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const lerpRate = Math.min(1, 14 * dt);
+    this.idleTime += dt;
+
     if (this.kickAnimTimer > 0) {
       this.kickAnimTimer = Math.max(0, this.kickAnimTimer - dt);
-      const t = 1 - this.kickAnimTimer / 0.28;
-      const swing = Math.sin(t * Math.PI) * 1.15;
-      this.rightLeg.rotation.x = swing;
-      this.leftLeg.rotation.x = -swing * 0.3;
-      this.leftArm.rotation.x = swing * 0.5;
-      this.rightArm.rotation.x = -swing * 0.4;
-    } else if (speed > 0.25) {
-      this.runPhase += dt * (4.5 + speed * 1.15);
-      const swing = Math.sin(this.runPhase) * Math.min(0.85, speed * 0.1);
-      this.leftLeg.rotation.x = swing;
-      this.rightLeg.rotation.x = -swing;
-      this.leftArm.rotation.x = -swing * 0.75;
-      this.rightArm.rotation.x = swing * 0.75;
+      const t = 1 - this.kickAnimTimer / 0.34; // 0 -> 1
+
+      // Wind-up (0..0.32) -> strike & follow-through (0.32..1)
+      let rightHipX: number;
+      let rightKneeX: number;
+      if (t < 0.32) {
+        const k = t / 0.32;
+        rightHipX = THREE.MathUtils.lerp(0, -0.85, k);
+        rightKneeX = THREE.MathUtils.lerp(0, -1.25, k);
+      } else {
+        const k = (t - 0.32) / 0.68;
+        const follow = Math.sin(k * Math.PI);
+        rightHipX = THREE.MathUtils.lerp(-0.85, 1.15, Math.min(1, k * 1.9)) * (1 - k * 0.35);
+        rightKneeX = -0.25 * (1 - follow);
+      }
+
+      h.rightHip.rotation.x = rightHipX;
+      h.rightKnee.rotation.x = rightKneeX;
+      h.leftHip.rotation.x = -0.18;
+      h.leftKnee.rotation.x = -0.28;
+
+      // Athletic counter-balance with arms & torso twist
+      h.leftShoulder.rotation.x = 0.65;
+      h.leftShoulder.rotation.z = -0.35;
+      h.leftElbow.rotation.x = 0.75;
+      h.rightShoulder.rotation.x = -0.55;
+      h.rightShoulder.rotation.z = 0.25;
+      h.rightElbow.rotation.x = 0.55;
+
+      h.torso.rotation.x = -0.12;
+      h.torso.rotation.y = (t < 0.32 ? -0.28 : 0.32);
+      h.pelvis.position.y = 0.91;
+      return;
+    }
+
+    if (speed > 0.25) {
+      const intensity = Math.min(1, speed / 9.2);
+      this.runPhase += dt * (5.5 + speed * 1.25);
+
+      const stride = Math.sin(this.runPhase);
+      const strideOpp = Math.sin(this.runPhase + Math.PI);
+
+      // Hip swing
+      const hipAmp = 0.42 + intensity * 0.48;
+      h.leftHip.rotation.x = stride * hipAmp;
+      h.rightHip.rotation.x = strideOpp * hipAmp;
+
+      // Realistic knee bend (bends backward during recovery phase)
+      const leftKneeBend = Math.max(0, -Math.cos(this.runPhase - 0.35)) * (0.65 + intensity * 0.65);
+      const rightKneeBend = Math.max(0, -Math.cos(this.runPhase + Math.PI - 0.35)) * (0.65 + intensity * 0.65);
+      h.leftKnee.rotation.x = -leftKneeBend;
+      h.rightKnee.rotation.x = -rightKneeBend;
+
+      // Arms swing opposite to legs with bent elbows
+      const armAmp = 0.35 + intensity * 0.45;
+      h.leftShoulder.rotation.x = strideOpp * armAmp;
+      h.rightShoulder.rotation.x = stride * armAmp;
+      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.12, lerpRate);
+      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.12, lerpRate);
+
+      const elbowFlex = 0.55 + intensity * 0.55;
+      h.leftElbow.rotation.x = elbowFlex + Math.max(0, strideOpp) * 0.35;
+      h.rightElbow.rotation.x = elbowFlex + Math.max(0, stride) * 0.35;
+
+      // Forward athletic lean, counter-rotation, and subtle vertical bounce
+      h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -(0.08 + intensity * 0.16), lerpRate);
+      h.torso.rotation.y = stride * (0.08 + intensity * 0.08);
+      h.pelvis.position.y = 0.92 + Math.abs(Math.cos(this.runPhase)) * (0.03 + intensity * 0.035);
     } else {
-      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, 0, 10 * dt);
-      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0, 10 * dt);
-      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, 0, 10 * dt);
-      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 0, 10 * dt);
+      // Relaxed athletic ready stance with subtle breathing
+      const breath = Math.sin(this.idleTime * 2.4);
+      h.pelvis.position.y = THREE.MathUtils.lerp(h.pelvis.position.y, 0.92 + breath * 0.008, lerpRate);
+      h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -0.05, lerpRate);
+      h.torso.rotation.y = THREE.MathUtils.lerp(h.torso.rotation.y, 0, lerpRate);
+
+      h.leftHip.rotation.x = THREE.MathUtils.lerp(h.leftHip.rotation.x, 0.08, lerpRate);
+      h.rightHip.rotation.x = THREE.MathUtils.lerp(h.rightHip.rotation.x, -0.06, lerpRate);
+      h.leftKnee.rotation.x = THREE.MathUtils.lerp(h.leftKnee.rotation.x, -0.14, lerpRate);
+      h.rightKnee.rotation.x = THREE.MathUtils.lerp(h.rightKnee.rotation.x, -0.12, lerpRate);
+
+      h.leftShoulder.rotation.x = THREE.MathUtils.lerp(h.leftShoulder.rotation.x, 0.05, lerpRate);
+      h.rightShoulder.rotation.x = THREE.MathUtils.lerp(h.rightShoulder.rotation.x, 0.05, lerpRate);
+      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.14 - breath * 0.02, lerpRate);
+      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.14 + breath * 0.02, lerpRate);
+      h.leftElbow.rotation.x = THREE.MathUtils.lerp(h.leftElbow.rotation.x, 0.35, lerpRate);
+      h.rightElbow.rotation.x = THREE.MathUtils.lerp(h.rightElbow.rotation.x, 0.35, lerpRate);
     }
   }
 }

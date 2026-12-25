@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { ArticulatedHuman, createFootballer } from './humanoid';
 import { GOAL_CONFIG } from './types';
 
 export interface PassTarget {
   group: THREE.Group;
+  human: ArticulatedHuman;
   ring: THREE.Mesh;
   position: THREE.Vector3;
   active: boolean;
@@ -12,6 +14,7 @@ export interface PitchEntities {
   shootTarget: THREE.Mesh;
   shootTargetPos: THREE.Vector3;
   keeperGroup: THREE.Group;
+  keeperHuman: ArticulatedHuman;
   passTargets: PassTarget[];
 }
 
@@ -28,7 +31,6 @@ function createGrassTexture(): THREE.CanvasTexture {
     ctx.fillRect(0, i * stripeH, canvas.width, stripeH);
   }
 
-  // Subtle turf grain
   for (let i = 0; i < 6000; i++) {
     const x = Math.random() * canvas.width;
     const y = Math.random() * canvas.height;
@@ -117,7 +119,6 @@ function buildGoal(scene: THREE.Scene): void {
     metalness: 0.35,
   });
 
-  // Left & Right front posts
   const postGeo = new THREE.CylinderGeometry(postRadius, postRadius, height, 16);
   const leftPost = new THREE.Mesh(postGeo, postMat);
   leftPost.position.set(-halfW, height / 2, z);
@@ -129,7 +130,6 @@ function buildGoal(scene: THREE.Scene): void {
   rightPost.castShadow = true;
   goalGroup.add(rightPost);
 
-  // Crossbar
   const barGeo = new THREE.CylinderGeometry(postRadius, postRadius, width + postRadius * 2, 16);
   const crossbar = new THREE.Mesh(barGeo, postMat);
   crossbar.rotation.z = Math.PI / 2;
@@ -137,7 +137,6 @@ function buildGoal(scene: THREE.Scene): void {
   crossbar.castShadow = true;
   goalGroup.add(crossbar);
 
-  // Back frame bars
   const backBarMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, roughness: 0.4, metalness: 0.4 });
   const backPostGeo = new THREE.CylinderGeometry(0.05, 0.05, height, 12);
   [-halfW, halfW].forEach((x) => {
@@ -165,7 +164,6 @@ function buildGoal(scene: THREE.Scene): void {
   backTop.position.set(0, height, z - depth);
   goalGroup.add(backTop);
 
-  // Net meshes
   const netTex = createNetTexture();
   const netMat = new THREE.MeshBasicMaterial({
     map: netTex,
@@ -198,90 +196,73 @@ function buildGoal(scene: THREE.Scene): void {
   scene.add(goalGroup);
 }
 
-function buildKeeper(): THREE.Group {
-  const keeper = new THREE.Group();
-
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 });
-  const shortsMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.7 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf3c6a5, roughness: 0.6 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.4 });
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.78, 0.34), bodyMat);
-  torso.position.y = 1.2;
-  torso.castShadow = true;
-  keeper.add(torso);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), skinMat);
-  head.position.y = 1.82;
-  head.castShadow = true;
-  keeper.add(head);
-
-  const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.32), shortsMat);
-  shorts.position.y = 0.7;
-  keeper.add(shorts);
-
-  [-0.17, 0.17].forEach((x) => {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.65, 10), shortsMat);
-    leg.position.set(x, 0.32, 0);
-    leg.castShadow = true;
-    keeper.add(leg);
+function buildKeeper(): { group: THREE.Group; human: ArticulatedHuman } {
+  const human = createFootballer({
+    primary: '#eab308',
+    secondary: '#ca8a04',
+    shorts: 0x111827,
+    socks: '#111827',
+    sockStripe: '#facc15',
+    boot: 0x111827,
+    bootAccent: 0xa3e635,
+    skin: 0xe6b58d,
+    hair: 0x292524,
+    number: '1',
+    hasGloves: true,
+    gloveColor: 0x84cc16,
   });
 
-  // Outstretched keeper arms
-  [-0.5, 0.5].forEach((x) => {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.65, 10), bodyMat);
-    arm.position.set(x, 1.32, 0);
-    arm.rotation.z = x < 0 ? 0.65 : -0.65;
-    arm.castShadow = true;
-    keeper.add(arm);
+  // Keeper faces +Z (toward the shooter)
+  human.root.rotation.y = Math.PI;
+  human.root.position.set(0, 0, GOAL_CONFIG.z + 1.1);
 
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), gloveMat);
-    glove.position.set(x * 1.42, 1.15, 0.08);
-    keeper.add(glove);
-  });
+  // Ready crouch pose
+  human.pelvis.position.y = 0.86;
+  human.torso.rotation.x = -0.18;
+  human.leftHip.rotation.x = 0.25;
+  human.rightHip.rotation.x = 0.25;
+  human.leftKnee.rotation.x = -0.45;
+  human.rightKnee.rotation.x = -0.45;
+  human.leftShoulder.rotation.x = 0.55;
+  human.rightShoulder.rotation.x = 0.55;
+  human.leftShoulder.rotation.z = -0.6;
+  human.rightShoulder.rotation.z = 0.6;
+  human.leftElbow.rotation.x = 0.7;
+  human.rightElbow.rotation.x = 0.7;
 
-  keeper.position.set(0, 0, GOAL_CONFIG.z + 1.1);
-  return keeper;
+  return { group: human.root, human };
 }
 
 function buildPassTargets(scene: THREE.Scene): PassTarget[] {
-  const coords: Array<[number, number]> = [
-    [-11, -18],
-    [11, -18],
-    [-14, -6],
-    [14, -6],
-    [0, -21],
-    [-8, 4],
-    [8, 4],
+  const specs: Array<{ x: number; z: number; num: string; hair: number }> = [
+    { x: -11, z: -18, num: '7', hair: 0x1c1917 },
+    { x: 11, z: -18, num: '11', hair: 0x451a03 },
+    { x: -14, z: -6, num: '8', hair: 0x27272a },
+    { x: 14, z: -6, num: '9', hair: 0x3b2314 },
+    { x: 0, z: -21, num: '14', hair: 0x18181b },
+    { x: -8, z: 4, num: '17', hair: 0x292524 },
+    { x: 8, z: 4, num: '20', hair: 0x1e1b18 },
   ];
 
   const targets: PassTarget[] = [];
 
-  for (const [x, z] of coords) {
+  for (const s of specs) {
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(s.x, 0, s.z);
 
-    // Training mannequin / teammate dummy
-    const dummyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45 });
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
-
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 0.08, 20), baseMat);
-    base.position.y = 0.04;
-    group.add(base);
-
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.7, 12), baseMat);
-    pole.position.y = 0.4;
-    group.add(pole);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.22), dummyMat);
-    torso.position.y = 1.1;
-    torso.castShadow = true;
-    group.add(torso);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 14), dummyMat);
-    head.position.y = 1.66;
-    head.castShadow = true;
-    group.add(head);
+    const human = createFootballer({
+      primary: '#dc2626',
+      secondary: '#991b1b',
+      shorts: 0x0f172a,
+      socks: '#b91c1c',
+      sockStripe: '#ffffff',
+      boot: 0xf8fafc,
+      bootAccent: 0xef4444,
+      skin: 0xedb992,
+      hair: s.hair,
+      number: s.num,
+    });
+    group.add(human.root);
 
     // Ground highlight ring
     const ringGeo = new THREE.RingGeometry(1.1, 1.45, 32);
@@ -301,8 +282,9 @@ function buildPassTargets(scene: THREE.Scene): PassTarget[] {
 
     targets.push({
       group,
+      human,
       ring,
-      position: new THREE.Vector3(x, 0, z),
+      position: new THREE.Vector3(s.x, 0, s.z),
       active: false,
     });
   }
@@ -311,7 +293,6 @@ function buildPassTargets(scene: THREE.Scene): PassTarget[] {
 }
 
 export function createPitch(scene: THREE.Scene): PitchEntities {
-  // Ground grass
   const grassTex = createGrassTexture();
   const fieldGeo = new THREE.PlaneGeometry(76, 86);
   const fieldMat = new THREE.MeshStandardMaterial({
@@ -324,16 +305,11 @@ export function createPitch(scene: THREE.Scene): PitchEntities {
   field.receiveShadow = true;
   scene.add(field);
 
-  // Pitch markings
   const lines = new THREE.Group();
-  // Outer touchline & goal line
   addRectOutline(lines, -24, 24, GOAL_CONFIG.z, 22);
-  // Penalty area (40.32m x 16.5m)
   addRectOutline(lines, -16, 16, GOAL_CONFIG.z, GOAL_CONFIG.z + 16.5);
-  // Goal area (6-yard box)
   addRectOutline(lines, -7.5, 7.5, GOAL_CONFIG.z, GOAL_CONFIG.z + 5.5);
 
-  // Penalty spot
   const spot = new THREE.Mesh(
     new THREE.CircleGeometry(0.22, 16),
     new THREE.MeshBasicMaterial({ color: 0xffffff })
@@ -342,7 +318,6 @@ export function createPitch(scene: THREE.Scene): PitchEntities {
   spot.position.set(0, 0.018, GOAL_CONFIG.z + 11);
   lines.add(spot);
 
-  // Center circle near bottom of practice half
   const centerCircle = new THREE.Mesh(
     new THREE.RingGeometry(6.88, 7.0, 48),
     new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
@@ -353,7 +328,6 @@ export function createPitch(scene: THREE.Scene): PitchEntities {
 
   scene.add(lines);
 
-  // Stadium low boards around pitch
   const boardMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
   const accentMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.5 });
   const backBoard = new THREE.Mesh(new THREE.BoxGeometry(58, 1.1, 0.4), boardMat);
@@ -370,10 +344,8 @@ export function createPitch(scene: THREE.Scene): PitchEntities {
     scene.add(sideBoard);
   });
 
-  // Goal
   buildGoal(scene);
 
-  // Shoot practice target ring inside the goal
   const shootTargetGeo = new THREE.TorusGeometry(0.55, 0.085, 14, 32);
   const shootTargetMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
@@ -386,17 +358,16 @@ export function createPitch(scene: THREE.Scene): PitchEntities {
   shootTarget.position.copy(shootTargetPos);
   scene.add(shootTarget);
 
-  // Goalkeeper
-  const keeperGroup = buildKeeper();
-  scene.add(keeperGroup);
+  const keeper = buildKeeper();
+  scene.add(keeper.group);
 
-  // Pass targets
   const passTargets = buildPassTargets(scene);
 
   return {
     shootTarget,
     shootTargetPos,
-    keeperGroup,
+    keeperGroup: keeper.group,
+    keeperHuman: keeper.human,
     passTargets,
   };
 }

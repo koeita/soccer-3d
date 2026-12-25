@@ -357,6 +357,15 @@ export class SoccerPracticeGame {
     const keeperX = Math.sin(this.keeperPhase) * maxOffset;
     this.pitch.keeperGroup.position.x = keeperX;
 
+    // Subtle side-step & ready stance animation
+    const step = Math.sin(this.keeperPhase * 4);
+    const kh = this.pitch.keeperHuman;
+    kh.pelvis.position.y = 0.85 + Math.abs(step) * 0.03;
+    kh.leftHip.rotation.x = 0.22 + step * 0.14;
+    kh.rightHip.rotation.x = 0.22 - step * 0.14;
+    kh.leftShoulder.rotation.z = -0.58 - Math.abs(step) * 0.1;
+    kh.rightShoulder.rotation.z = 0.58 + Math.abs(step) * 0.1;
+
     // Simple keeper save collision
     const kx = this.pitch.keeperGroup.position.x;
     const kz = this.pitch.keeperGroup.position.z;
@@ -551,12 +560,26 @@ export class SoccerPracticeGame {
       this.pitch.shootTarget.rotation.z += dt * 1.4;
     }
 
-    // Animate active pass target ring pulse
+    // Animate active pass target ring pulse and face teammates toward player
     if (this.mode === 'pass') {
-      const activeTarget = this.pitch.passTargets[this.activePassTargetIdx];
-      if (activeTarget) {
-        const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.08;
-        activeTarget.ring.scale.set(pulse, pulse, 1);
+      const nowSec = performance.now() * 0.001;
+      for (const target of this.pitch.passTargets) {
+        const dx = this.player.position.x - target.position.x;
+        const dz = this.player.position.z - target.position.z;
+        target.human.root.rotation.y = Math.atan2(-dx, -dz);
+
+        if (target.active) {
+          const pulse = 1 + Math.sin(nowSec * 6) * 0.08;
+          target.ring.scale.set(pulse, pulse, 1);
+          // Call for the ball with subtle ready bounce & waving arm
+          target.human.pelvis.position.y = 0.92 + Math.abs(Math.sin(nowSec * 5)) * 0.03;
+          target.human.rightShoulder.rotation.x = 2.2 + Math.sin(nowSec * 8) * 0.25;
+          target.human.rightElbow.rotation.x = 0.4;
+        } else {
+          target.human.pelvis.position.y = 0.92;
+          target.human.rightShoulder.rotation.x = 0.05;
+          target.human.rightElbow.rotation.x = 0.3;
+        }
       }
     }
 
