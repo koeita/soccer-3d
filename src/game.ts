@@ -5,7 +5,7 @@ import { SoccerBall } from './ball';
 import { Goalkeeper } from './keeper';
 import { createPitch, PitchEntities } from './pitch';
 import { Player } from './player';
-import { BALL_RADIUS, GOAL_CONFIG, KickType, PracticeMode } from './types';
+import { BALL_RADIUS, GOAL_CONFIG, KickType, PracticeMode, ShotStyle } from './types';
 
 export class SoccerPracticeGame {
   private renderer: THREE.WebGLRenderer;
@@ -47,6 +47,9 @@ export class SoccerPracticeGame {
   // Kick charge state
   private chargingType: KickType | null = null;
   private chargeAmount = 0;
+  private shotStyle: ShotStyle = 'normal';
+  private activeShotStyle: ShotStyle = 'normal';
+  private lastFiredShotStyle: ShotStyle = 'normal';
 
   // Score state
   private goals = 0;
@@ -70,6 +73,9 @@ export class SoccerPracticeGame {
   private powerPercent: HTMLElement;
   private powerFill: HTMLElement;
   private bannerEl: HTMLElement;
+  private shotStyleBar: HTMLElement;
+  private shotButtons: HTMLButtonElement[];
+  private btnTouchShoot: HTMLButtonElement | null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -111,8 +117,12 @@ export class SoccerPracticeGame {
     this.powerPercent = document.getElementById('power-percent')!;
     this.powerFill = document.getElementById('power-fill')!;
     this.bannerEl = document.getElementById('banner')!;
+    this.shotStyleBar = document.getElementById('shot-style-bar')!;
+    this.shotButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.shot-btn'));
+    this.btnTouchShoot = document.getElementById('btn-touch-shoot') as HTMLButtonElement | null;
 
     this.bindEvents();
+    this.setShotStyle('normal');
     this.setMode('shoot');
     this.resetBallToPlayer();
     this.animate();
@@ -177,6 +187,20 @@ export class SoccerPracticeGame {
 
       if (code === 'Space' && !e.repeat) {
         this.startCharge('shoot');
+      } else if (code === 'KeyZ' && !e.repeat) {
+        this.startCharge('shoot', 'finesse');
+      } else if (code === 'KeyX' && !e.repeat) {
+        this.startCharge('shoot', 'power');
+      } else if (code === 'KeyV' && !e.repeat) {
+        this.startCharge('shoot', 'chip');
+      } else if (code === 'Digit1' && !e.repeat) {
+        this.setShotStyle('normal');
+      } else if (code === 'Digit2' && !e.repeat) {
+        this.setShotStyle('finesse');
+      } else if (code === 'Digit3' && !e.repeat) {
+        this.setShotStyle('power');
+      } else if (code === 'Digit4' && !e.repeat) {
+        this.setShotStyle('chip');
       } else if (code === 'KeyF' && !e.repeat) {
         this.startCharge('pass');
       } else if (code === 'KeyR' && !e.repeat) {
@@ -190,7 +214,7 @@ export class SoccerPracticeGame {
       const code = e.code;
       this.keys.delete(code);
 
-      if (code === 'Space' && this.chargingType === 'shoot') {
+      if (['Space', 'KeyZ', 'KeyX', 'KeyV'].includes(code) && this.chargingType === 'shoot') {
         this.releaseKick();
       } else if (code === 'KeyF' && this.chargingType === 'pass') {
         this.releaseKick();
@@ -247,6 +271,13 @@ export class SoccerPracticeGame {
     this.btnMute.addEventListener('click', () => {
       this.sound.muted = !this.sound.muted;
       this.btnMute.textContent = this.sound.muted ? '🔇 OFF' : '🔊 ON';
+    });
+
+    this.shotButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const style = btn.dataset.style as ShotStyle | undefined;
+        if (style) this.setShotStyle(style);
+      });
     });
 
     this.bindTouchControls(canvas);
@@ -374,6 +405,7 @@ export class SoccerPracticeGame {
     this.keeper.setVisible(isShoot && this.keeperEnabled);
     this.keeper.reset();
     this.btnKeeper.style.display = isShoot ? 'inline-block' : 'none';
+    this.shotStyleBar.style.display = isShoot ? 'flex' : 'none';
 
     this.pitch.passTargets.forEach((t) => {
       t.group.visible = !isShoot;
@@ -435,17 +467,53 @@ export class SoccerPracticeGame {
     this.kickCooldown = 0;
   }
 
-  private startCharge(type: KickType): void {
+  private setShotStyle(style: ShotStyle): void {
+    this.shotStyle = style;
+    this.shotButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.style === style);
+    });
+
+    if (this.btnTouchShoot) {
+      this.btnTouchShoot.classList.remove('style-finesse', 'style-power', 'style-chip');
+      if (style === 'finesse') {
+        this.btnTouchShoot.classList.add('style-finesse');
+        this.btnTouchShoot.textContent = 'CURVE';
+      } else if (style === 'power') {
+        this.btnTouchShoot.classList.add('style-power');
+        this.btnTouchShoot.textContent = 'POWER';
+      } else if (style === 'chip') {
+        this.btnTouchShoot.classList.add('style-chip');
+        this.btnTouchShoot.textContent = 'CHIP';
+      } else {
+        this.btnTouchShoot.textContent = 'SHOOT';
+      }
+    }
+  }
+
+  private startCharge(type: KickType, styleOverride?: ShotStyle): void {
     const dist = this.getPlayerBallDistance();
     if (!this.hasBall && dist > 2.2) return;
     this.chargingType = type;
     this.chargeAmount = 0.08;
-    this.powerLabel.textContent = type === 'shoot' ? 'SHOOT POWER' : 'PASS POWER';
+    this.activeShotStyle = styleOverride ?? this.shotStyle;
+
+    if (type === 'pass') {
+      this.powerLabel.textContent = 'PASS POWER';
+    } else {
+      const labels: Record<ShotStyle, string> = {
+        normal: 'SHOOT POWER',
+        finesse: 'CONTROL CURVE',
+        power: 'POWER SHOT',
+        chip: 'CHIP / LOOP',
+      };
+      this.powerLabel.textContent = labels[this.activeShotStyle];
+    }
   }
 
   private releaseKick(): void {
     if (!this.chargingType) return;
     const type = this.chargingType;
+    const style = this.activeShotStyle;
     const power = THREE.MathUtils.clamp(this.chargeAmount, 0.1, 1.0);
     this.chargingType = null;
     this.chargeAmount = 0;
@@ -458,26 +526,51 @@ export class SoccerPracticeGame {
     const strafeLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const strafeRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
     const keyCurve = (strafeLeft ? 1 : 0) - (strafeRight ? 1 : 0);
-    const curveSpin = keyCurve !== 0 ? keyCurve : -this.joyInputX;
+    const manualCurve = keyCurve !== 0 ? keyCurve : -this.joyInputX;
 
     if (type === 'shoot') {
-      const speed = 15 + power * 21;
-      const loft = 2.4 + power * 7.8;
-      this.ball.kick(dir, speed, loft, curveSpin * (0.8 + power * 1.4));
+      this.lastFiredShotStyle = style;
+
+      if (style === 'finesse') {
+        // Control / Finesse shot: strong Magnus curve + dipping topspin toward far post
+        const autoCurlDir = Math.abs(manualCurve) > 0.15 ? Math.sign(manualCurve) : this.player.position.x >= 0 ? 1 : -1;
+        const speed = 15 + power * 15.5;
+        const loft = 3.4 + power * 6.4;
+        const spin = autoCurlDir * (2.2 + power * 1.9);
+        this.ball.kick(dir, speed, loft, spin, 1.35, 0x22d3ee);
+      } else if (style === 'power') {
+        // Power shot: blistering low-driven rocket
+        const speed = 22 + power * 21;
+        const loft = 1.4 + power * 4.9;
+        const spin = manualCurve * 0.65;
+        this.ball.kick(dir, speed, loft, spin, 0.55, 0xf97316);
+      } else if (style === 'chip') {
+        // Chip / Loop shot: high arc over keeper with backspin
+        const speed = 10.5 + power * 9.5;
+        const loft = 7.8 + power * 6.4;
+        const spin = manualCurve * 0.5;
+        this.ball.kick(dir, speed, loft, spin, -1.8, 0x7dd3fc);
+      } else {
+        // Standard balanced shot
+        const speed = 15.5 + power * 20;
+        const loft = 2.4 + power * 7.6;
+        this.ball.kick(dir, speed, loft, manualCurve * (0.9 + power * 1.3), 0.35, 0xf8fafc);
+      }
     } else {
       const speed = 11 + power * 14;
       const loft = 0.5 + power * 1.3;
-      this.ball.kick(dir, speed, loft, curveSpin * 0.4);
+      this.ball.kick(dir, speed, loft, manualCurve * 0.4, 0, 0xf8fafc);
     }
 
     this.hasBall = false;
     this.kickCooldown = 0.28;
     this.goalScoredThisShot = false;
     this.player.setChargeState(0);
-    this.player.triggerKickAnimation(type);
-    this.sound.playKick(power);
+    this.player.triggerKickAnimation(type, style);
+    this.sound.playKick(power, type === 'shoot' ? style : 'normal');
     if (type === 'shoot') {
-      this.cameraShake = Math.max(this.cameraShake, 0.08 + power * 0.1);
+      const shakeBase = style === 'power' ? 0.22 : style === 'chip' ? 0.04 : 0.09;
+      this.cameraShake = Math.max(this.cameraShake, shakeBase + power * (style === 'power' ? 0.22 : 0.1));
     }
   }
 
@@ -550,9 +643,19 @@ export class SoccerPracticeGame {
           this.sound.playGoal(true);
           this.showBanner('TARGET GOAL! +300', 'bonus');
         } else {
-          this.score += 100;
-          this.sound.playGoal(false);
-          this.showBanner('GOAL! +100', 'normal');
+          const styleBonus = this.lastFiredShotStyle === 'normal' ? 100 : 150;
+          const styleBanner: Record<ShotStyle, string> = {
+            normal: 'GOAL! +100',
+            finesse: 'CONTROL GOAL! +150',
+            power: 'POWER SHOT GOAL! +150',
+            chip: 'CHIP GOAL! +150',
+          };
+          this.score += styleBonus;
+          this.sound.playGoal(this.lastFiredShotStyle !== 'normal');
+          this.showBanner(
+            styleBanner[this.lastFiredShotStyle],
+            this.lastFiredShotStyle === 'normal' ? 'normal' : 'bonus'
+          );
         }
 
         this.randomizeShootTarget();
@@ -671,9 +774,11 @@ export class SoccerPracticeGame {
     this.player.setChargeState(this.chargingType ? this.chargeAmount : 0);
     this.player.update(dt, moveX, moveZ, this.cameraYaw, sprint, lookTarget);
 
-    // Kick charge update
+    // Kick charge update (power shot charges slightly slower for heavy feel)
     if (this.chargingType) {
-      this.chargeAmount = Math.min(1, this.chargeAmount + dt * 1.15);
+      const chargeRate =
+        this.chargingType === 'shoot' && this.activeShotStyle === 'power' ? 0.85 : 1.15;
+      this.chargeAmount = Math.min(1, this.chargeAmount + dt * chargeRate);
       this.updatePowerUI(this.chargeAmount);
     }
 

@@ -55,6 +55,7 @@ export class SoccerBall {
   public readonly prevPosition = new THREE.Vector3(0, BALL_RADIUS, -11.2);
   public readonly velocity = new THREE.Vector3();
   public spinY = 0; // Curve spin (Magnus effect)
+  public topSpin = 0; // Positive = dips faster (finesse/topspin), negative = floats (chip/backspin)
 
   private trailLine: THREE.Line;
   private trailPositions: Float32Array;
@@ -97,6 +98,7 @@ export class SoccerBall {
     this.prevPosition.copy(this.position);
     this.velocity.set(0, 0, 0);
     this.spinY = 0;
+    this.topSpin = 0;
     this.mesh.position.copy(this.position);
     this.clearTrail();
   }
@@ -105,10 +107,14 @@ export class SoccerBall {
     dir: THREE.Vector3,
     speed: number,
     loft: number,
-    curveSpin = 0
+    curveSpin = 0,
+    topSpin = 0,
+    trailColor = 0xf8fafc
   ): void {
     this.velocity.set(dir.x * speed, loft, dir.z * speed);
     this.spinY = curveSpin;
+    this.topSpin = topSpin;
+    (this.trailLine.material as THREE.LineBasicMaterial).color.setHex(trailColor);
   }
 
   public update(dt: number, callbacks: BallUpdateCallbacks = {}): void {
@@ -118,28 +124,32 @@ export class SoccerBall {
     const isAirborne = this.position.y > BALL_RADIUS + 0.015 || this.velocity.y > 0.05;
 
     if (isAirborne) {
-      this.velocity.y += gravity * dt;
+      // Topspin makes finesse shots dip cleanly; backspin gives chip shots gentle hangtime
+      const effectiveGravity = gravity - this.topSpin * 2.4;
+      this.velocity.y += effectiveGravity * dt;
 
       // Air drag
-      const airDrag = Math.max(0, 1 - 0.18 * dt);
+      const airDrag = Math.max(0, 1 - 0.16 * dt);
       this.velocity.x *= airDrag;
       this.velocity.z *= airDrag;
 
       // Magnus curve force perpendicular to horizontal velocity
       if (Math.abs(this.spinY) > 0.01) {
-        const magnus = 0.28 * this.spinY;
+        const magnus = 0.34 * this.spinY;
         const ax = -this.velocity.z * magnus;
         const az = this.velocity.x * magnus;
         this.velocity.x += ax * dt;
         this.velocity.z += az * dt;
-        this.spinY *= Math.max(0, 1 - 0.35 * dt);
+        this.spinY *= Math.max(0, 1 - 0.3 * dt);
       }
+      this.topSpin *= Math.max(0, 1 - 0.35 * dt);
     } else {
       // Grass rolling friction
       const friction = Math.max(0, 1 - 1.45 * dt);
       this.velocity.x *= friction;
       this.velocity.z *= friction;
       this.spinY *= Math.max(0, 1 - 2.0 * dt);
+      this.topSpin = 0;
       if (Math.hypot(this.velocity.x, this.velocity.z) < 0.06) {
         this.velocity.x = 0;
         this.velocity.z = 0;
@@ -154,9 +164,11 @@ export class SoccerBall {
       this.position.y = BALL_RADIUS;
       if (this.velocity.y < -1.2) {
         callbacks.onBounce?.(Math.abs(this.velocity.y));
-        this.velocity.y = -this.velocity.y * 0.56;
-        this.velocity.x *= 0.88;
-        this.velocity.z *= 0.88;
+        const bounceFactor = this.topSpin < -0.5 ? 0.42 : 0.56;
+        const horizDamp = this.topSpin < -0.5 ? 0.72 : 0.88;
+        this.velocity.y = -this.velocity.y * bounceFactor;
+        this.velocity.x *= horizDamp;
+        this.velocity.z *= horizDamp;
       } else {
         this.velocity.y = 0;
       }

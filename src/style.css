@@ -154,8 +154,59 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
+}
+
+.shot-style-bar {
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.shot-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.85);
+  transition: transform 0.1s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.shot-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+}
+
+.shot-btn.active[data-style="normal"] {
+  background: #10b981;
+  color: #052e16;
+  border-color: #34d399;
+}
+
+.shot-btn.active[data-style="finesse"] {
+  background: #06b6d4;
+  color: #083344;
+  border-color: #22d3ee;
+}
+
+.shot-btn.active[data-style="power"] {
+  background: #f97316;
+  color: #431407;
+  border-color: #fb923c;
+}
+
+.shot-btn.active[data-style="chip"] {
+  background: #38bdf8;
+  color: #082f49;
+  border-color: #7dd3fc;
 }
 
 .power-wrapper {
@@ -295,8 +346,20 @@ kbd {
 .touch-shoot {
   width: 88px;
   height: 88px;
-  font-size: 0.95rem;
+  font-size: 0.86rem;
   background: radial-gradient(circle at 30% 30%, rgba(16, 185, 129, 0.92), rgba(5, 150, 105, 0.85));
+}
+
+.touch-shoot.style-finesse {
+  background: radial-gradient(circle at 30% 30%, rgba(34, 211, 238, 0.94), rgba(8, 145, 178, 0.88));
+}
+
+.touch-shoot.style-power {
+  background: radial-gradient(circle at 30% 30%, rgba(251, 146, 60, 0.96), rgba(220, 38, 38, 0.9));
+}
+
+.touch-shoot.style-chip {
+  background: radial-gradient(circle at 30% 30%, rgba(125, 211, 252, 0.94), rgba(2, 132, 199, 0.88));
 }
 
 .touch-pass {
@@ -345,6 +408,17 @@ kbd {
   .hud-bottom {
     bottom: auto;
     top: calc(74px + env(safe-area-inset-top, 0px));
+    gap: 5px;
+  }
+
+  .shot-style-bar {
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .shot-btn {
+    padding: 5px 8px;
+    font-size: 0.7rem;
   }
 
   .power-wrapper {

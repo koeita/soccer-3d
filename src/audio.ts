@@ -15,25 +15,37 @@ export class SoundManager {
     return this.ctx;
   }
 
-  public playKick(power = 0.7): void {
+  public playKick(power = 0.7, style: 'normal' | 'finesse' | 'power' | 'chip' = 'normal'): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const startFreq = 130 + power * 60;
-    osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + 0.12);
+    osc.type = style === 'power' ? 'sawtooth' : style === 'chip' ? 'sine' : 'triangle';
 
-    gain.gain.setValueAtTime(0.35 + power * 0.25, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    const startFreq =
+      style === 'power'
+        ? 110 + power * 55
+        : style === 'chip'
+          ? 210 + power * 40
+          : style === 'finesse'
+            ? 155 + power * 50
+            : 130 + power * 60;
+    const endFreq = style === 'power' ? 28 : style === 'chip' ? 80 : 38;
+    const dur = style === 'power' ? 0.2 : 0.13;
+
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+
+    const vol = style === 'power' ? 0.48 + power * 0.28 : 0.32 + power * 0.22;
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.02);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.15);
+    osc.stop(now + dur + 0.03);
   }
 
   public playBounce(speed: number): void {

@@ -2,6 +2,8 @@ export type PracticeMode = 'shoot' | 'pass';
 
 export type KickType = 'shoot' | 'pass';
 
+export type ShotStyle = 'normal' | 'finesse' | 'power' | 'chip';
+
 export interface GoalConfig {
   z: number;
   width: number;

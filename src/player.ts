@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ArticulatedHuman, createFootballer } from './humanoid';
-import { KickType, PITCH_BOUNDS } from './types';
+import { KickType, PITCH_BOUNDS, ShotStyle } from './types';
 
 export class Player {
   public readonly group = new THREE.Group();
@@ -17,6 +17,7 @@ export class Player {
   private kickAnimTimer = 0;
   private kickAnimDuration = 0.42;
   private lastKickType: KickType = 'shoot';
+  private lastShotStyle: ShotStyle = 'normal';
   private chargeRatio = 0;
 
   // Dynamic body lean & angular velocity for realistic athletic movement
@@ -69,9 +70,17 @@ export class Player {
     return out.set(-Math.sin(this.facingAngle), 0, -Math.cos(this.facingAngle));
   }
 
-  public triggerKickAnimation(type: KickType = 'shoot'): void {
+  public triggerKickAnimation(type: KickType = 'shoot', style: ShotStyle = 'normal'): void {
     this.lastKickType = type;
-    this.kickAnimDuration = type === 'shoot' ? 0.44 : 0.34;
+    this.lastShotStyle = style;
+    this.kickAnimDuration =
+      type === 'pass'
+        ? 0.34
+        : style === 'power'
+          ? 0.5
+          : style === 'chip'
+            ? 0.36
+            : 0.44;
     this.kickAnimTimer = this.kickAnimDuration;
   }
 
@@ -197,7 +206,12 @@ export class Player {
       const t = 1 - this.kickAnimTimer / this.kickAnimDuration;
 
       if (this.lastKickType === 'shoot') {
-        // Instep drive shot: deep wind-up -> explosive strike -> athletic follow-through
+        // Style-specific shot biomechanics (normal / power / finesse / chip)
+        const isPower = this.lastShotStyle === 'power';
+        const isFinesse = this.lastShotStyle === 'finesse';
+        const isChip = this.lastShotStyle === 'chip';
+        const amp = isPower ? 1.18 : isChip ? 0.65 : 1.0;
+
         let rightHipX: number;
         let rightKneeX: number;
         let torsoLeanZ: number;
@@ -206,31 +220,31 @@ export class Player {
 
         if (t < 0.28) {
           const k = t / 0.28;
-          rightHipX = THREE.MathUtils.lerp(-0.1, -1.05, k);
-          rightKneeX = THREE.MathUtils.lerp(-0.2, -1.42, k);
-          torsoLeanZ = THREE.MathUtils.lerp(0, 0.14, k);
-          torsoTwistY = THREE.MathUtils.lerp(0, -0.38, k);
-          pelvisY = THREE.MathUtils.lerp(0.93, 0.87, k);
+          rightHipX = THREE.MathUtils.lerp(-0.1, -1.05 * amp, k);
+          rightKneeX = THREE.MathUtils.lerp(-0.2, -1.42 * amp, k);
+          torsoLeanZ = THREE.MathUtils.lerp(0, (isFinesse ? 0.22 : 0.14) * amp, k);
+          torsoTwistY = THREE.MathUtils.lerp(0, (isFinesse ? -0.5 : -0.38) * amp, k);
+          pelvisY = THREE.MathUtils.lerp(0.93, isPower ? 0.84 : 0.87, k);
         } else if (t < 0.56) {
           const k = (t - 0.28) / 0.28;
           const ease = 1 - Math.pow(1 - k, 2.4);
-          rightHipX = THREE.MathUtils.lerp(-1.05, 1.32, ease);
-          rightKneeX = THREE.MathUtils.lerp(-1.42, -0.08, ease);
-          torsoLeanZ = THREE.MathUtils.lerp(0.14, 0.28, ease);
-          torsoTwistY = THREE.MathUtils.lerp(-0.38, 0.44, ease);
-          pelvisY = 0.89 + Math.sin(k * Math.PI) * 0.06;
+          rightHipX = THREE.MathUtils.lerp(-1.05 * amp, (isChip ? 0.72 : 1.32) * amp, ease);
+          rightKneeX = THREE.MathUtils.lerp(-1.42 * amp, isChip ? -0.32 : -0.06, ease);
+          torsoLeanZ = THREE.MathUtils.lerp(0.14 * amp, (isFinesse ? 0.36 : 0.28) * amp, ease);
+          torsoTwistY = THREE.MathUtils.lerp(-0.38 * amp, (isFinesse ? 0.55 : 0.44) * amp, ease);
+          pelvisY = 0.89 + Math.sin(k * Math.PI) * (isPower ? 0.09 : 0.06);
         } else {
           const k = (t - 0.56) / 0.44;
-          rightHipX = THREE.MathUtils.lerp(1.32, 0.12, k);
-          rightKneeX = THREE.MathUtils.lerp(-0.08, -0.22, k);
-          torsoLeanZ = THREE.MathUtils.lerp(0.28, 0, k);
-          torsoTwistY = THREE.MathUtils.lerp(0.44, 0, k);
+          rightHipX = THREE.MathUtils.lerp((isChip ? 0.72 : 1.32) * amp, 0.12, k);
+          rightKneeX = THREE.MathUtils.lerp(isChip ? -0.32 : -0.06, -0.22, k);
+          torsoLeanZ = THREE.MathUtils.lerp((isFinesse ? 0.36 : 0.28) * amp, 0, k);
+          torsoTwistY = THREE.MathUtils.lerp((isFinesse ? 0.55 : 0.44) * amp, 0, k);
           pelvisY = THREE.MathUtils.lerp(0.92, 0.93, k);
         }
 
         h.rightHip.rotation.x = rightHipX;
-        h.rightHip.rotation.z = 0.08;
-        h.rightHip.rotation.y = 0;
+        h.rightHip.rotation.z = isFinesse ? 0.22 : 0.08;
+        h.rightHip.rotation.y = isFinesse ? -0.35 : 0;
         h.rightKnee.rotation.x = rightKneeX;
 
         // Planted support leg (left)
@@ -238,15 +252,15 @@ export class Player {
         h.leftHip.rotation.z = -0.08;
         h.leftKnee.rotation.x = -0.34;
 
-        // Counter-balance arms (left arm flares out to stabilize power strike)
-        h.leftShoulder.rotation.x = 0.72;
-        h.leftShoulder.rotation.z = -0.68;
+        // Counter-balance arms (left arm flares out to stabilize power/finesse strike)
+        h.leftShoulder.rotation.x = isChip ? 0.4 : 0.72 * amp;
+        h.leftShoulder.rotation.z = isChip ? -0.35 : -0.68;
         h.leftElbow.rotation.x = 0.65;
-        h.rightShoulder.rotation.x = -0.62;
+        h.rightShoulder.rotation.x = -0.62 * amp;
         h.rightShoulder.rotation.z = 0.32;
         h.rightElbow.rotation.x = 0.48;
 
-        h.torso.rotation.x = -0.14;
+        h.torso.rotation.x = isChip ? 0.08 : isPower ? -0.2 : -0.14;
         h.torso.rotation.y = torsoTwistY;
         h.pelvis.rotation.z = torsoLeanZ;
         h.pelvis.rotation.y = torsoTwistY * 0.45;
