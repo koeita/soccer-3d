@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import { BALL_RADIUS, GOAL_CONFIG, PITCH_BOUNDS } from './types';
+
+function createBallTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Classic dark pentagon-like soccer ball patches
+  ctx.fillStyle = '#111827';
+  const spots: Array<[number, number, number]> = [
+    [64, 64, 28],
+    [192, 64, 28],
+    [320, 64, 28],
+    [448, 64, 28],
+    [128, 128, 30],
+    [256, 128, 30],
+    [384, 128, 30],
+    [64, 192, 28],
+    [192, 192, 28],
+    [320, 192, 28],
+    [448, 192, 28],
+  ];
+
+  for (const [cx, cy, r] of spots) {
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface BallUpdateCallbacks {
+  onBounce?: (impactSpeed: number) => void;
+  onPostHit?: () => void;
+}
+
+export class SoccerBall {
+  public readonly mesh: THREE.Mesh;
+  public readonly position = new THREE.Vector3(0, BALL_RADIUS, -11.2);
+  public readonly prevPosition = new THREE.Vector3(0, BALL_RADIUS, -11.2);
+  public readonly velocity = new THREE.Vector3();
+  public spinY = 0; // Curve spin (Magnus effect)
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.SphereGeometry(BALL_RADIUS, 24, 24);
+    const mat = new THREE.MeshStandardMaterial({
+      map: createBallTexture(),
+      roughness: 0.38,
+      metalness: 0.05,
+    });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.castShadow = true;
+    this.mesh.position.copy(this.position);
+    scene.add(this.mesh);
+  }
+
+  public placeAt(x: number, z: number): void {
+    this.position.set(x, BALL_RADIUS, z);
+    this.prevPosition.copy(this.position);
+    this.velocity.set(0, 0, 0);
+    this.spinY = 0;
+    this.mesh.position.copy(this.position);
+  }
+
+  public kick(
+    dir: THREE.Vector3,
+    speed: number,
+    loft: number,
+    curveSpin = 0
+  ): void {
+    this.velocity.set(dir.x * speed, loft, dir.z * speed);
+    this.spinY = curveSpin;
+  }
+
+  public update(dt: number, callbacks: BallUpdateCallbacks = {}): void {
+    this.prevPosition.copy(this.position);
+
+    const gravity = -19.5;
+    const isAirborne = this.position.y > BALL_RADIUS + 0.015 || this.velocity.y > 0.05;
+
+    if (isAirborne) {
+      this.velocity.y += gravity * dt;
+
+      // Air drag
+      const airDrag = Math.max(0, 1 - 0.18 * dt);
+      this.velocity.x *= airDrag;
+      this.velocity.z *= airDrag;
+
+      // Magnus curve force perpendicular to horizontal velocity
+      if (Math.abs(this.spinY) > 0.01) {
+        const magnus = 0.28 * this.spinY;
+        const ax = -this.velocity.z * magnus;
+        const az = this.velocity.x * magnus;
+        this.velocity.x += ax * dt;
+        this.velocity.z += az * dt;
+        this.spinY *= Math.max(0, 1 - 0.35 * dt);
+      }
+    } else {
+      // Grass rolling friction
+      const friction = Math.max(0, 1 - 1.45 * dt);
+      this.velocity.x *= friction;
+      this.velocity.z *= friction;
+      this.spinY *= Math.max(0, 1 - 2.0 * dt);
+      if (Math.hypot(this.velocity.x, this.velocity.z) < 0.06) {
+        this.velocity.x = 0;
+        this.velocity.z = 0;
+      }
+    }
+
+    // Integrate position
+    this.position.addScaledVector(this.velocity, dt);
+
+    // Ground bounce
+    if (this.position.y < BALL_RADIUS) {
+      this.position.y = BALL_RADIUS;
+      if (this.velocity.y < -1.2) {
+        callbacks.onBounce?.(Math.abs(this.velocity.y));
+        this.velocity.y = -this.velocity.y * 0.56;
+        this.velocity.x *= 0.88;
+        this.velocity.z *= 0.88;
+      } else {
+        this.velocity.y = 0;
+      }
+    }
+
+    // Goal post, crossbar, and net collisions
+    this.handleGoalCollisions(callbacks);
+
+    // Pitch outer wall bounds
+    if (this.position.x < PITCH_BOUNDS.minX) {
+      this.position.x = PITCH_BOUNDS.minX;
+      this.velocity.x = -this.velocity.x * 0.5;
+    } else if (this.position.x > PITCH_BOUNDS.maxX) {
+      this.position.x = PITCH_BOUNDS.maxX;
+      this.velocity.x = -this.velocity.x * 0.5;
+    }
+
+    if (this.position.z > PITCH_BOUNDS.maxZ) {
+      this.position.z = PITCH_BOUNDS.maxZ;
+      this.velocity.z = -this.velocity.z * 0.5;
+    } else if (this.position.z < PITCH_BOUNDS.minZ) {
+      this.position.z = PITCH_BOUNDS.minZ;
+      this.velocity.z = -this.velocity.z * 0.4;
+    }
+
+    // Visual rolling rotation
+    const speedXZ = Math.hypot(this.velocity.x, this.velocity.z);
+    if (speedXZ > 0.01) {
+      const axis = new THREE.Vector3(this.velocity.z, 0, -this.velocity.x).normalize();
+      const angle = (speedXZ * dt) / BALL_RADIUS;
+      this.mesh.rotateOnWorldAxis(axis, angle);
+    }
+
+    this.mesh.position.copy(this.position);
+  }
+
+  private handleGoalCollisions(callbacks: BallUpdateCallbacks): void {
+    const { z, width, height, depth, postRadius } = GOAL_CONFIG;
+    const halfW = width / 2;
+    const hitDist = BALL_RADIUS + postRadius;
+
+    // Left & Right front posts (vertical cylinders)
+    for (const postX of [-halfW, halfW]) {
+      if (this.position.y <= height + BALL_RADIUS) {
+        const dx = this.position.x - postX;
+        const dz = this.position.z - z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < hitDist && dist > 0.0001) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          this.position.x = postX + nx * hitDist;
+          this.position.z = z + nz * hitDist;
+          const dot = this.velocity.x * nx + this.velocity.z * nz;
+          if (dot < 0) {
+            this.velocity.x -= 1.75 * dot * nx;
+            this.velocity.z -= 1.75 * dot * nz;
+            callbacks.onPostHit?.();
+          }
+        }
+      }
+    }
+
+    // Crossbar (horizontal cylinder along X at y = height, z = GOAL_CONFIG.z)
+    if (Math.abs(this.position.x) <= halfW + BALL_RADIUS) {
+      const dy = this.position.y - height;
+      const dz = this.position.z - z;
+      const dist = Math.hypot(dy, dz);
+      if (dist < hitDist && dist > 0.0001) {
+        const ny = dy / dist;
+        const nz = dz / dist;
+        this.position.y = height + ny * hitDist;
+        this.position.z = z + nz * hitDist;
+        const dot = this.velocity.y * ny + this.velocity.z * nz;
+        if (dot < 0) {
+          this.velocity.y -= 1.75 * dot * ny;
+          this.velocity.z -= 1.75 * dot * nz;
+          callbacks.onPostHit?.();
+        }
+      }
+    }
+
+    // Inside goal net damping (back, sides, top)
+    const insideGoalX = Math.abs(this.position.x) < halfW;
+    const insideGoalZ = this.position.z < z && this.position.z > z - depth - 0.5;
+    const insideGoalY = this.position.y < height;
+
+    if (insideGoalX && insideGoalZ && insideGoalY) {
+      // Back net
+      if (this.position.z < z - depth + BALL_RADIUS) {
+        this.position.z = z - depth + BALL_RADIUS;
+        this.velocity.z = -this.velocity.z * 0.22;
+        this.velocity.x *= 0.5;
+        this.velocity.y *= 0.5;
+      }
+      // Side nets
+      if (this.position.x < -halfW + BALL_RADIUS) {
+        this.position.x = -halfW + BALL_RADIUS;
+        this.velocity.x = -this.velocity.x * 0.25;
+      } else if (this.position.x > halfW - BALL_RADIUS) {
+        this.position.x = halfW - BALL_RADIUS;
+        this.velocity.x = -this.velocity.x * 0.25;
+      }
+      // Top net
+      if (this.position.y > height - BALL_RADIUS) {
+        this.position.y = height - BALL_RADIUS;
+        this.velocity.y = -Math.abs(this.velocity.y) * 0.25;
+      }
+    }
+  }
+}

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Soccer 3D - Shoot &amp; Pass Practice</title>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <div class="hud-top">
+      <div class="mode-switch">
+        <button id="btn-mode-shoot" class="mode-btn active" type="button">シュート練習</button>
+        <button id="btn-mode-pass" class="mode-btn" type="button">パス練習</button>
+      </div>
+
+      <div class="scoreboard">
+        <div class="stat">
+          <span class="stat-label" id="stat-primary-label">GOALS</span>
+          <span class="stat-value" id="stat-primary-value">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">SCORE</span>
+          <span class="stat-value" id="stat-score">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">STREAK</span>
+          <span class="stat-value" id="stat-streak">0</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-keeper" class="action-btn active" type="button">GK: ON</button>
+        <button id="btn-reset-ball" class="action-btn" type="button">ボール呼び戻し (R)</button>
+        <button id="btn-mute" class="action-btn" type="button">🔊 ON</button>
+      </div>
+    </div>
+
+    <div id="banner" class="banner hidden"></div>
+
+    <div class="hud-bottom">
+      <div class="power-wrapper">
+        <div class="power-header">
+          <span id="power-label">POWER</span>
+          <span id="power-percent">0%</span>
+        </div>
+        <div class="power-track">
+          <div id="power-fill" class="power-fill"></div>
+        </div>
+      </div>
+
+      <div class="controls-help">
+        <span><kbd>WASD</kbd> / <kbd>↑↓←→</kbd> 移動・ドリブル</span>
+        <span><kbd>Shift</kbd> ダッシュ</span>
+        <span><kbd>左クリック</kbd> / <kbd>Space</kbd> 長押しシュート</span>
+        <span><kbd>右クリック</kbd> / <kbd>F</kbd> 長押しパス</span>
+        <span><kbd>Q</kbd><kbd>E</kbd> カメラ回転</span>
+        <span><kbd>R</kbd> ボールを足元へ</span>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
