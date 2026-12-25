@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ArticulatedHuman, createFootballer } from './humanoid';
-import { PITCH_BOUNDS } from './types';
+import { KickType, PITCH_BOUNDS } from './types';
 
 export class Player {
   public readonly group = new THREE.Group();
@@ -12,8 +12,19 @@ export class Player {
   private aimArrow: THREE.Group;
 
   private runPhase = 0;
+  private prevStepSin = 0;
   private idleTime = 0;
   private kickAnimTimer = 0;
+  private kickAnimDuration = 0.42;
+  private lastKickType: KickType = 'shoot';
+  private chargeRatio = 0;
+
+  // Dynamic body lean & angular velocity for realistic athletic movement
+  private angularVel = 0;
+  private currentBank = 0;
+  private currentForwardLean = 0;
+  private prevSpeed = 0;
+  private stepTouchTriggered = false;
 
   constructor(scene: THREE.Scene) {
     this.human = createFootballer({
@@ -58,8 +69,22 @@ export class Player {
     return out.set(-Math.sin(this.facingAngle), 0, -Math.cos(this.facingAngle));
   }
 
-  public triggerKickAnimation(): void {
-    this.kickAnimTimer = 0.34;
+  public triggerKickAnimation(type: KickType = 'shoot'): void {
+    this.lastKickType = type;
+    this.kickAnimDuration = type === 'shoot' ? 0.44 : 0.34;
+    this.kickAnimTimer = this.kickAnimDuration;
+  }
+
+  public setChargeState(ratio: number): void {
+    this.chargeRatio = ratio;
+  }
+
+  public consumeDribbleStepPulse(): boolean {
+    if (this.stepTouchTriggered) {
+      this.stepTouchTriggered = false;
+      return true;
+    }
+    return false;
   }
 
   public setAimVisible(visible: boolean, powerRatio = 0): void {
@@ -74,6 +99,10 @@ export class Player {
     this.position.set(0, 0, -10);
     this.velocity.set(0, 0, 0);
     this.facingAngle = 0;
+    this.angularVel = 0;
+    this.currentBank = 0;
+    this.currentForwardLean = 0;
+    this.prevSpeed = 0;
     this.group.position.copy(this.position);
     this.group.rotation.y = this.facingAngle;
   }
@@ -83,24 +112,28 @@ export class Player {
     moveInputX: number,
     moveInputZ: number,
     cameraYaw: number,
-    sprint: boolean
+    sprint: boolean,
+    lookTarget?: THREE.Vector3
   ): void {
     const inputLen = Math.hypot(moveInputX, moveInputZ);
-    const maxSpeed = sprint ? 9.6 : 6.4;
+    const maxSpeed = sprint ? 9.8 : 6.4;
+    const prevFacing = this.facingAngle;
 
     if (inputLen > 0.01) {
       const nx = moveInputX / inputLen;
       const nz = moveInputZ / inputLen;
+      const mag = Math.min(1, inputLen);
 
       const cos = Math.cos(cameraYaw);
       const sin = Math.sin(cameraYaw);
       const worldX = nx * cos + nz * sin;
       const worldZ = -nx * sin + nz * cos;
 
-      const targetVx = worldX * maxSpeed;
-      const targetVz = worldZ * maxSpeed;
+      const targetVx = worldX * maxSpeed * mag;
+      const targetVz = worldZ * maxSpeed * mag;
 
-      const accel = 14;
+      // Realistic footwork acceleration / deceleration
+      const accel = sprint ? 11.5 : 13.5;
       this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, Math.min(1, accel * dt));
       this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, Math.min(1, accel * dt));
 
@@ -108,12 +141,17 @@ export class Player {
       let diff = targetAngle - this.facingAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.facingAngle += diff * Math.min(1, 12 * dt);
+      this.facingAngle += diff * Math.min(1, 11 * dt);
     } else {
-      const drag = 12;
+      const drag = 10.5;
       this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, 0, Math.min(1, drag * dt));
       this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, 0, Math.min(1, drag * dt));
     }
+
+    let deltaAngle = this.facingAngle - prevFacing;
+    while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+    while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+    this.angularVel = dt > 0.0001 ? deltaAngle / dt : 0;
 
     this.position.x = THREE.MathUtils.clamp(
       this.position.x + this.velocity.x * dt,
@@ -129,103 +167,205 @@ export class Player {
     this.group.position.copy(this.position);
     this.group.rotation.y = this.facingAngle;
 
-    this.updatePose(dt);
+    this.updatePose(dt, lookTarget);
   }
 
-  private updatePose(dt: number): void {
+  private updatePose(dt: number, lookTarget?: THREE.Vector3): void {
     const h = this.human;
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const accelScalar = dt > 0.0001 ? (speed - this.prevSpeed) / dt : 0;
+    this.prevSpeed = speed;
+
     const lerpRate = Math.min(1, 14 * dt);
     this.idleTime += dt;
 
+    // Natural head tracking toward ball / goal
+    if (lookTarget) {
+      const dx = lookTarget.x - this.position.x;
+      const dz = lookTarget.z - this.position.z;
+      const worldYaw = Math.atan2(-dx, -dz);
+      let relYaw = worldYaw - this.facingAngle;
+      while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+      while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+      const clampedHeadYaw = THREE.MathUtils.clamp(relYaw, -0.68, 0.68);
+      h.head.rotation.y = THREE.MathUtils.lerp(h.head.rotation.y, clampedHeadYaw, Math.min(1, 8 * dt));
+    }
+
+    // 1) Kick animations (instep power shot vs inside pass)
     if (this.kickAnimTimer > 0) {
       this.kickAnimTimer = Math.max(0, this.kickAnimTimer - dt);
-      const t = 1 - this.kickAnimTimer / 0.34; // 0 -> 1
+      const t = 1 - this.kickAnimTimer / this.kickAnimDuration;
 
-      // Wind-up (0..0.32) -> strike & follow-through (0.32..1)
-      let rightHipX: number;
-      let rightKneeX: number;
-      if (t < 0.32) {
-        const k = t / 0.32;
-        rightHipX = THREE.MathUtils.lerp(0, -0.85, k);
-        rightKneeX = THREE.MathUtils.lerp(0, -1.25, k);
+      if (this.lastKickType === 'shoot') {
+        // Instep drive shot: deep wind-up -> explosive strike -> athletic follow-through
+        let rightHipX: number;
+        let rightKneeX: number;
+        let torsoLeanZ: number;
+        let torsoTwistY: number;
+        let pelvisY: number;
+
+        if (t < 0.28) {
+          const k = t / 0.28;
+          rightHipX = THREE.MathUtils.lerp(-0.1, -1.05, k);
+          rightKneeX = THREE.MathUtils.lerp(-0.2, -1.42, k);
+          torsoLeanZ = THREE.MathUtils.lerp(0, 0.14, k);
+          torsoTwistY = THREE.MathUtils.lerp(0, -0.38, k);
+          pelvisY = THREE.MathUtils.lerp(0.93, 0.87, k);
+        } else if (t < 0.56) {
+          const k = (t - 0.28) / 0.28;
+          const ease = 1 - Math.pow(1 - k, 2.4);
+          rightHipX = THREE.MathUtils.lerp(-1.05, 1.32, ease);
+          rightKneeX = THREE.MathUtils.lerp(-1.42, -0.08, ease);
+          torsoLeanZ = THREE.MathUtils.lerp(0.14, 0.28, ease);
+          torsoTwistY = THREE.MathUtils.lerp(-0.38, 0.44, ease);
+          pelvisY = 0.89 + Math.sin(k * Math.PI) * 0.06;
+        } else {
+          const k = (t - 0.56) / 0.44;
+          rightHipX = THREE.MathUtils.lerp(1.32, 0.12, k);
+          rightKneeX = THREE.MathUtils.lerp(-0.08, -0.22, k);
+          torsoLeanZ = THREE.MathUtils.lerp(0.28, 0, k);
+          torsoTwistY = THREE.MathUtils.lerp(0.44, 0, k);
+          pelvisY = THREE.MathUtils.lerp(0.92, 0.93, k);
+        }
+
+        h.rightHip.rotation.x = rightHipX;
+        h.rightHip.rotation.z = 0.08;
+        h.rightHip.rotation.y = 0;
+        h.rightKnee.rotation.x = rightKneeX;
+
+        // Planted support leg (left)
+        h.leftHip.rotation.x = -0.24;
+        h.leftHip.rotation.z = -0.08;
+        h.leftKnee.rotation.x = -0.34;
+
+        // Counter-balance arms (left arm flares out to stabilize power strike)
+        h.leftShoulder.rotation.x = 0.72;
+        h.leftShoulder.rotation.z = -0.68;
+        h.leftElbow.rotation.x = 0.65;
+        h.rightShoulder.rotation.x = -0.62;
+        h.rightShoulder.rotation.z = 0.32;
+        h.rightElbow.rotation.x = 0.48;
+
+        h.torso.rotation.x = -0.14;
+        h.torso.rotation.y = torsoTwistY;
+        h.pelvis.rotation.z = torsoLeanZ;
+        h.pelvis.rotation.y = torsoTwistY * 0.45;
+        h.pelvis.position.y = pelvisY;
       } else {
-        const k = (t - 0.32) / 0.68;
-        const follow = Math.sin(k * Math.PI);
-        rightHipX = THREE.MathUtils.lerp(-0.85, 1.15, Math.min(1, k * 1.9)) * (1 - k * 0.35);
-        rightKneeX = -0.25 * (1 - follow);
+        // Inside-foot pass: open right hip outward and push smoothly through ball
+        const swing = Math.sin(t * Math.PI);
+        const strike = t < 0.35 ? -0.45 * (t / 0.35) : THREE.MathUtils.lerp(-0.45, 0.68, (t - 0.35) / 0.65);
+        h.rightHip.rotation.x = strike;
+        h.rightHip.rotation.y = -0.58 * swing; // Turn foot outward for inside-of-foot contact
+        h.rightHip.rotation.z = 0.18 * swing;
+        h.rightKnee.rotation.x = -0.28 * (1 - swing * 0.5);
+
+        h.leftHip.rotation.x = -0.14;
+        h.leftKnee.rotation.x = -0.24;
+
+        h.leftShoulder.rotation.x = 0.35;
+        h.leftShoulder.rotation.z = -0.35;
+        h.leftElbow.rotation.x = 0.55;
+        h.rightShoulder.rotation.x = -0.25;
+        h.rightShoulder.rotation.z = 0.22;
+        h.rightElbow.rotation.x = 0.45;
+
+        h.torso.rotation.x = -0.1;
+        h.torso.rotation.y = 0.22 * swing;
+        h.pelvis.rotation.z = 0.06 * swing;
+        h.pelvis.position.y = 0.91;
       }
-
-      h.rightHip.rotation.x = rightHipX;
-      h.rightKnee.rotation.x = rightKneeX;
-      h.leftHip.rotation.x = -0.18;
-      h.leftKnee.rotation.x = -0.28;
-
-      // Athletic counter-balance with arms & torso twist
-      h.leftShoulder.rotation.x = 0.65;
-      h.leftShoulder.rotation.z = -0.35;
-      h.leftElbow.rotation.x = 0.75;
-      h.rightShoulder.rotation.x = -0.55;
-      h.rightShoulder.rotation.z = 0.25;
-      h.rightElbow.rotation.x = 0.55;
-
-      h.torso.rotation.x = -0.12;
-      h.torso.rotation.y = (t < 0.32 ? -0.28 : 0.32);
-      h.pelvis.position.y = 0.91;
       return;
     }
 
+    // 2) Running / Dribbling / Sprinting
     if (speed > 0.25) {
-      const intensity = Math.min(1, speed / 9.2);
-      this.runPhase += dt * (5.5 + speed * 1.25);
+      const intensity = Math.min(1, speed / 9.5);
+      this.runPhase += dt * (5.8 + speed * 1.28);
 
       const stride = Math.sin(this.runPhase);
       const strideOpp = Math.sin(this.runPhase + Math.PI);
 
-      // Hip swing
-      const hipAmp = 0.42 + intensity * 0.48;
-      h.leftHip.rotation.x = stride * hipAmp;
-      h.rightHip.rotation.x = strideOpp * hipAmp;
+      // Detect footstep zero-crossing for realistic dribble touch impulse
+      if (this.prevStepSin <= 0 && stride > 0) {
+        this.stepTouchTriggered = true;
+      }
+      this.prevStepSin = stride;
 
-      // Realistic knee bend (bends backward during recovery phase)
-      const leftKneeBend = Math.max(0, -Math.cos(this.runPhase - 0.35)) * (0.65 + intensity * 0.65);
-      const rightKneeBend = Math.max(0, -Math.cos(this.runPhase + Math.PI - 0.35)) * (0.65 + intensity * 0.65);
+      // Dynamic banking into turns + acceleration forward lean
+      const targetBank = THREE.MathUtils.clamp(this.angularVel * speed * 0.011, -0.24, 0.24);
+      const targetForwardLean = THREE.MathUtils.clamp(
+        -(0.08 + intensity * 0.18 + accelScalar * 0.012),
+        -0.34,
+        0.04
+      );
+      this.currentBank = THREE.MathUtils.lerp(this.currentBank, targetBank, Math.min(1, 9 * dt));
+      this.currentForwardLean = THREE.MathUtils.lerp(this.currentForwardLean, targetForwardLean, Math.min(1, 9 * dt));
+
+      // Hip swing + subtle charge wind-up bias if charging a shot on the run
+      const hipAmp = 0.44 + intensity * 0.52;
+      h.leftHip.rotation.x = stride * hipAmp;
+      h.rightHip.rotation.x = strideOpp * hipAmp - this.chargeRatio * 0.35;
+      h.leftHip.rotation.y = 0;
+      h.rightHip.rotation.y = 0;
+      h.leftHip.rotation.z = THREE.MathUtils.lerp(h.leftHip.rotation.z, -0.04, lerpRate);
+      h.rightHip.rotation.z = THREE.MathUtils.lerp(h.rightHip.rotation.z, 0.04, lerpRate);
+
+      // Phase-shifted knee flexion (high heel lift on sprint)
+      const leftKneeBend = Math.max(0, -Math.cos(this.runPhase - 0.38)) * (0.7 + intensity * 0.78);
+      const rightKneeBend =
+        Math.max(0, -Math.cos(this.runPhase + Math.PI - 0.38)) * (0.7 + intensity * 0.78) +
+        this.chargeRatio * 0.32;
       h.leftKnee.rotation.x = -leftKneeBend;
       h.rightKnee.rotation.x = -rightKneeBend;
 
-      // Arms swing opposite to legs with bent elbows
-      const armAmp = 0.35 + intensity * 0.45;
+      // Natural opposing arm drive with bent elbows
+      const armAmp = 0.38 + intensity * 0.52;
       h.leftShoulder.rotation.x = strideOpp * armAmp;
       h.rightShoulder.rotation.x = stride * armAmp;
-      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.12, lerpRate);
-      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.12, lerpRate);
+      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.14 - intensity * 0.08, lerpRate);
+      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.14 + intensity * 0.08, lerpRate);
 
-      const elbowFlex = 0.55 + intensity * 0.55;
-      h.leftElbow.rotation.x = elbowFlex + Math.max(0, strideOpp) * 0.35;
-      h.rightElbow.rotation.x = elbowFlex + Math.max(0, stride) * 0.35;
+      const elbowFlex = 0.62 + intensity * 0.62;
+      h.leftElbow.rotation.x = elbowFlex + Math.max(0, strideOpp) * 0.38;
+      h.rightElbow.rotation.x = elbowFlex + Math.max(0, stride) * 0.38;
 
-      // Forward athletic lean, counter-rotation, and subtle vertical bounce
-      h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -(0.08 + intensity * 0.16), lerpRate);
-      h.torso.rotation.y = stride * (0.08 + intensity * 0.08);
-      h.pelvis.position.y = 0.92 + Math.abs(Math.cos(this.runPhase)) * (0.03 + intensity * 0.035);
+      // Pelvis counter-rotation, banking, and realistic stride bounce
+      h.pelvis.rotation.z = this.currentBank + stride * 0.035;
+      h.pelvis.rotation.y = -stride * (0.07 + intensity * 0.06);
+      h.torso.rotation.x = this.currentForwardLean;
+      h.torso.rotation.y = stride * (0.14 + intensity * 0.11);
+      h.pelvis.position.y =
+        0.92 - this.chargeRatio * 0.05 + Math.abs(Math.cos(this.runPhase)) * (0.032 + intensity * 0.045);
     } else {
-      // Relaxed athletic ready stance with subtle breathing
+      // 3) Idle / Charging stance
+      this.currentBank = THREE.MathUtils.lerp(this.currentBank, 0, lerpRate);
       const breath = Math.sin(this.idleTime * 2.4);
-      h.pelvis.position.y = THREE.MathUtils.lerp(h.pelvis.position.y, 0.92 + breath * 0.008, lerpRate);
-      h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -0.05, lerpRate);
-      h.torso.rotation.y = THREE.MathUtils.lerp(h.torso.rotation.y, 0, lerpRate);
+      const c = this.chargeRatio;
 
-      h.leftHip.rotation.x = THREE.MathUtils.lerp(h.leftHip.rotation.x, 0.08, lerpRate);
-      h.rightHip.rotation.x = THREE.MathUtils.lerp(h.rightHip.rotation.x, -0.06, lerpRate);
-      h.leftKnee.rotation.x = THREE.MathUtils.lerp(h.leftKnee.rotation.x, -0.14, lerpRate);
-      h.rightKnee.rotation.x = THREE.MathUtils.lerp(h.rightKnee.rotation.x, -0.12, lerpRate);
+      h.pelvis.position.y = THREE.MathUtils.lerp(h.pelvis.position.y, 0.93 - c * 0.07 + breath * 0.008, lerpRate);
+      h.pelvis.rotation.z = THREE.MathUtils.lerp(h.pelvis.rotation.z, c * 0.1, lerpRate);
+      h.pelvis.rotation.y = THREE.MathUtils.lerp(h.pelvis.rotation.y, -c * 0.22, lerpRate);
 
-      h.leftShoulder.rotation.x = THREE.MathUtils.lerp(h.leftShoulder.rotation.x, 0.05, lerpRate);
-      h.rightShoulder.rotation.x = THREE.MathUtils.lerp(h.rightShoulder.rotation.x, 0.05, lerpRate);
-      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.14 - breath * 0.02, lerpRate);
-      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.14 + breath * 0.02, lerpRate);
-      h.leftElbow.rotation.x = THREE.MathUtils.lerp(h.leftElbow.rotation.x, 0.35, lerpRate);
-      h.rightElbow.rotation.x = THREE.MathUtils.lerp(h.rightElbow.rotation.x, 0.35, lerpRate);
+      h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -0.05 - c * 0.1, lerpRate);
+      h.torso.rotation.y = THREE.MathUtils.lerp(h.torso.rotation.y, -c * 0.28, lerpRate);
+
+      h.leftHip.rotation.x = THREE.MathUtils.lerp(h.leftHip.rotation.x, 0.09 - c * 0.1, lerpRate);
+      h.rightHip.rotation.x = THREE.MathUtils.lerp(h.rightHip.rotation.x, -0.07 - c * 0.65, lerpRate);
+      h.leftHip.rotation.y = THREE.MathUtils.lerp(h.leftHip.rotation.y, 0, lerpRate);
+      h.rightHip.rotation.y = THREE.MathUtils.lerp(h.rightHip.rotation.y, 0, lerpRate);
+      h.leftHip.rotation.z = THREE.MathUtils.lerp(h.leftHip.rotation.z, -0.06, lerpRate);
+      h.rightHip.rotation.z = THREE.MathUtils.lerp(h.rightHip.rotation.z, 0.06, lerpRate);
+
+      h.leftKnee.rotation.x = THREE.MathUtils.lerp(h.leftKnee.rotation.x, -0.15 - c * 0.16, lerpRate);
+      h.rightKnee.rotation.x = THREE.MathUtils.lerp(h.rightKnee.rotation.x, -0.12 - c * 0.85, lerpRate);
+
+      h.leftShoulder.rotation.x = THREE.MathUtils.lerp(h.leftShoulder.rotation.x, 0.06 + c * 0.48, lerpRate);
+      h.rightShoulder.rotation.x = THREE.MathUtils.lerp(h.rightShoulder.rotation.x, 0.06 - c * 0.38, lerpRate);
+      h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.14 - c * 0.35 - breath * 0.015, lerpRate);
+      h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.14 + c * 0.15 + breath * 0.015, lerpRate);
+      h.leftElbow.rotation.x = THREE.MathUtils.lerp(h.leftElbow.rotation.x, 0.35 + c * 0.35, lerpRate);
+      h.rightElbow.rotation.x = THREE.MathUtils.lerp(h.rightElbow.rotation.x, 0.35 + c * 0.2, lerpRate);
     }
   }
 }

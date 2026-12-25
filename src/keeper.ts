@@ -79,6 +79,25 @@ export class Goalkeeper {
       this.updateRecoveringState(dt);
     }
 
+    // Keep goalkeeper's eyes locked onto the ball
+    const dx = ball.position.x - this.position.x;
+    const dz = ball.position.z - this.position.z;
+    const ballYaw = Math.atan2(-dx, -dz);
+    let relYaw = ballYaw - this.group.rotation.y;
+    while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+    while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+    this.human.head.rotation.y = THREE.MathUtils.lerp(
+      this.human.head.rotation.y,
+      THREE.MathUtils.clamp(relYaw, -0.75, 0.75),
+      Math.min(1, 10 * dt)
+    );
+    const ballElev = Math.atan2(ball.position.y - 1.5, Math.max(1, Math.hypot(dx, dz)));
+    this.human.head.rotation.x = THREE.MathUtils.lerp(
+      this.human.head.rotation.x,
+      THREE.MathUtils.clamp(ballElev, -0.35, 0.45),
+      Math.min(1, 10 * dt)
+    );
+
     this.group.position.copy(this.position);
     this.checkBallCollision(ball, onSave);
   }
@@ -243,24 +262,26 @@ export class Goalkeeper {
 
   private updateRecoveringState(dt: number): void {
     this.recoverTimer += dt;
-    const duration = 0.65;
+    const duration = 0.72;
     const t = Math.min(1, this.recoverTimer / duration);
-    const r = Math.min(1, 7 * dt);
+    const r = Math.min(1, 6.5 * dt);
 
     const h = this.human;
+    // Push off turf briefly then rise smoothly back into crouch
+    const pushPhase = t < 0.4 ? Math.sin((t / 0.4) * Math.PI) : 0;
     h.pelvis.position.y = THREE.MathUtils.lerp(h.pelvis.position.y, 0.85, r);
     h.pelvis.rotation.z = THREE.MathUtils.lerp(h.pelvis.rotation.z, 0, r);
-    h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -0.2, r);
-    h.leftShoulder.rotation.x = THREE.MathUtils.lerp(h.leftShoulder.rotation.x, 0.62, r);
-    h.rightShoulder.rotation.x = THREE.MathUtils.lerp(h.rightShoulder.rotation.x, 0.62, r);
+    h.torso.rotation.x = THREE.MathUtils.lerp(h.torso.rotation.x, -0.22 - pushPhase * 0.25, r);
+    h.leftShoulder.rotation.x = THREE.MathUtils.lerp(h.leftShoulder.rotation.x, 0.62 + pushPhase * 0.4, r);
+    h.rightShoulder.rotation.x = THREE.MathUtils.lerp(h.rightShoulder.rotation.x, 0.62 + pushPhase * 0.4, r);
     h.leftShoulder.rotation.z = THREE.MathUtils.lerp(h.leftShoulder.rotation.z, -0.55, r);
     h.rightShoulder.rotation.z = THREE.MathUtils.lerp(h.rightShoulder.rotation.z, 0.55, r);
-    h.leftElbow.rotation.x = THREE.MathUtils.lerp(h.leftElbow.rotation.x, 0.78, r);
-    h.rightElbow.rotation.x = THREE.MathUtils.lerp(h.rightElbow.rotation.x, 0.78, r);
-    h.leftHip.rotation.x = THREE.MathUtils.lerp(h.leftHip.rotation.x, 0.28, r);
-    h.rightHip.rotation.x = THREE.MathUtils.lerp(h.rightHip.rotation.x, 0.28, r);
-    h.leftKnee.rotation.x = THREE.MathUtils.lerp(h.leftKnee.rotation.x, -0.48, r);
-    h.rightKnee.rotation.x = THREE.MathUtils.lerp(h.rightKnee.rotation.x, -0.48, r);
+    h.leftElbow.rotation.x = THREE.MathUtils.lerp(h.leftElbow.rotation.x, 0.78 - pushPhase * 0.3, r);
+    h.rightElbow.rotation.x = THREE.MathUtils.lerp(h.rightElbow.rotation.x, 0.78 - pushPhase * 0.3, r);
+    h.leftHip.rotation.x = THREE.MathUtils.lerp(h.leftHip.rotation.x, 0.28 + pushPhase * 0.35, r);
+    h.rightHip.rotation.x = THREE.MathUtils.lerp(h.rightHip.rotation.x, 0.28 + pushPhase * 0.2, r);
+    h.leftKnee.rotation.x = THREE.MathUtils.lerp(h.leftKnee.rotation.x, -0.48 - pushPhase * 0.45, r);
+    h.rightKnee.rotation.x = THREE.MathUtils.lerp(h.rightKnee.rotation.x, -0.48 - pushPhase * 0.35, r);
 
     if (t >= 1) {
       this.state = 'ready';

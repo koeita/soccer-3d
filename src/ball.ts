@@ -56,17 +56,40 @@ export class SoccerBall {
   public readonly velocity = new THREE.Vector3();
   public spinY = 0; // Curve spin (Magnus effect)
 
+  private trailLine: THREE.Line;
+  private trailPositions: Float32Array;
+  private readonly trailMaxPoints = 18;
+  private trailPoints: THREE.Vector3[] = [];
+
   constructor(scene: THREE.Scene) {
     const geo = new THREE.SphereGeometry(BALL_RADIUS, 24, 24);
     const mat = new THREE.MeshStandardMaterial({
       map: createBallTexture(),
-      roughness: 0.38,
-      metalness: 0.05,
+      roughness: 0.34,
+      metalness: 0.06,
     });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.castShadow = true;
     this.mesh.position.copy(this.position);
     scene.add(this.mesh);
+
+    // Subtle aerodynamic shot trail for high-speed kicks
+    this.trailPositions = new Float32Array(this.trailMaxPoints * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
+    const trailMat = new THREE.LineBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.42,
+    });
+    this.trailLine = new THREE.Line(trailGeo, trailMat);
+    this.trailLine.frustumCulled = false;
+    scene.add(this.trailLine);
+  }
+
+  public clearTrail(): void {
+    this.trailPoints = [];
+    this.trailLine.visible = false;
   }
 
   public placeAt(x: number, z: number): void {
@@ -75,6 +98,7 @@ export class SoccerBall {
     this.velocity.set(0, 0, 0);
     this.spinY = 0;
     this.mesh.position.copy(this.position);
+    this.clearTrail();
   }
 
   public kick(
@@ -158,15 +182,52 @@ export class SoccerBall {
       this.velocity.z = -this.velocity.z * 0.4;
     }
 
-    // Visual rolling rotation
+    // Visual rolling & Magnus spin rotation
     const speedXZ = Math.hypot(this.velocity.x, this.velocity.z);
     if (speedXZ > 0.01) {
       const axis = new THREE.Vector3(this.velocity.z, 0, -this.velocity.x).normalize();
       const angle = (speedXZ * dt) / BALL_RADIUS;
       this.mesh.rotateOnWorldAxis(axis, angle);
     }
+    if (Math.abs(this.spinY) > 0.05) {
+      this.mesh.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.spinY * 8.5 * dt);
+    }
 
     this.mesh.position.copy(this.position);
+
+    // Update subtle shot trail when moving fast
+    const totalSpeed = this.velocity.length();
+    if (totalSpeed > 11.5) {
+      this.trailPoints.push(this.position.clone());
+      if (this.trailPoints.length > this.trailMaxPoints) {
+        this.trailPoints.shift();
+      }
+      this.trailLine.visible = this.trailPoints.length > 1;
+      for (let i = 0; i < this.trailMaxPoints; i++) {
+        const pt = this.trailPoints[Math.min(i, this.trailPoints.length - 1)] ?? this.position;
+        this.trailPositions[i * 3] = pt.x;
+        this.trailPositions[i * 3 + 1] = pt.y;
+        this.trailPositions[i * 3 + 2] = pt.z;
+      }
+      this.trailLine.geometry.attributes.position.needsUpdate = true;
+      (this.trailLine.material as THREE.LineBasicMaterial).opacity = Math.min(
+        0.48,
+        (totalSpeed - 11.5) * 0.03
+      );
+    } else if (this.trailPoints.length > 0) {
+      this.trailPoints.shift();
+      if (this.trailPoints.length <= 1) {
+        this.clearTrail();
+      } else {
+        for (let i = 0; i < this.trailMaxPoints; i++) {
+          const pt = this.trailPoints[Math.min(i, this.trailPoints.length - 1)];
+          this.trailPositions[i * 3] = pt.x;
+          this.trailPositions[i * 3 + 1] = pt.y;
+          this.trailPositions[i * 3 + 2] = pt.z;
+        }
+        this.trailLine.geometry.attributes.position.needsUpdate = true;
+      }
+    }
   }
 
   private handleGoalCollisions(callbacks: BallUpdateCallbacks): void {

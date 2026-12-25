@@ -24,6 +24,8 @@ export class SoccerPracticeGame {
   private cameraDistance = 8.6;
   private cameraPos = new THREE.Vector3(0, 4.8, -1.4);
   private cameraLookAt = new THREE.Vector3(0, 1.3, -12);
+  private cameraShake = 0;
+  private dribblePushOffset = 0;
 
   // Touch / Mobile input state
   private joyInputX = 0;
@@ -471,8 +473,12 @@ export class SoccerPracticeGame {
     this.hasBall = false;
     this.kickCooldown = 0.28;
     this.goalScoredThisShot = false;
-    this.player.triggerKickAnimation();
+    this.player.setChargeState(0);
+    this.player.triggerKickAnimation(type);
     this.sound.playKick(power);
+    if (type === 'shoot') {
+      this.cameraShake = Math.max(this.cameraShake, 0.08 + power * 0.1);
+    }
   }
 
   private getPlayerBallDistance(): number {
@@ -509,6 +515,7 @@ export class SoccerPracticeGame {
       this.streak = 0;
       this.updateScoreUI();
       this.sound.playBounce(14);
+      this.cameraShake = 0.22;
       this.showBanner('SUPER SAVE!', 'warn');
     });
   }
@@ -592,9 +599,17 @@ export class SoccerPracticeGame {
     }
   }
 
-  private updateCamera(dt: number): void {
+  private updateCamera(dt: number, sprint: boolean): void {
     if (this.keys.has('KeyQ')) this.cameraYaw += 1.8 * dt;
     if (this.keys.has('KeyE')) this.cameraYaw -= 1.8 * dt;
+
+    // Dynamic FOV boost when sprinting
+    const playerSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+    const targetFov = sprint && playerSpeed > 6.5 ? 60 : 55;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, 6 * dt));
+      this.camera.updateProjectionMatrix();
+    }
 
     const camOffsetX = Math.sin(this.cameraYaw) * this.cameraDistance;
     const camOffsetZ = Math.cos(this.cameraYaw) * this.cameraDistance;
@@ -613,11 +628,23 @@ export class SoccerPracticeGame {
       this.player.position.z + lookAheadZ
     );
 
+    // Subtly track the ball in flight after a kick so shots feel cinematic
+    if (!this.hasBall && this.ball.velocity.length() > 4.0) {
+      desiredLook.lerp(this.ball.position, 0.38);
+    }
+
     const smooth = Math.min(1, 7.5 * dt);
     this.cameraPos.lerp(desiredPos, smooth);
     this.cameraLookAt.lerp(desiredLook, smooth);
 
     this.camera.position.copy(this.cameraPos);
+
+    if (this.cameraShake > 0.001) {
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.4);
+    }
+
     this.camera.lookAt(this.cameraLookAt);
   }
 
@@ -634,7 +661,15 @@ export class SoccerPracticeGame {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
     const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.joySprint;
 
-    this.player.update(dt, moveX, moveZ, this.cameraYaw, sprint);
+    // Determine player gaze target (goal in shoot mode, active teammate in pass mode, or ball when chasing)
+    const lookTarget = !this.hasBall
+      ? this.ball.position
+      : this.mode === 'pass'
+        ? this.pitch.passTargets[this.activePassTargetIdx]?.position
+        : new THREE.Vector3(0, 1.2, GOAL_CONFIG.z);
+
+    this.player.setChargeState(this.chargingType ? this.chargeAmount : 0);
+    this.player.update(dt, moveX, moveZ, this.cameraYaw, sprint, lookTarget);
 
     // Kick charge update
     if (this.chargingType) {
@@ -646,34 +681,48 @@ export class SoccerPracticeGame {
       this.kickCooldown = Math.max(0, this.kickCooldown - dt);
     }
 
-    // Dribble pickup & ball update
+    // Dribble pickup & realistic footstep-driven ball push
     const playerBallDist = this.getPlayerBallDistance();
     if (!this.hasBall && this.kickCooldown <= 0 && playerBallDist < 1.35 && this.ball.position.y < 1.1) {
       this.hasBall = true;
+      this.ball.clearTrail();
     }
 
     if (this.hasBall) {
       const fwd = this.player.getForwardVector();
-      const targetX = this.player.position.x + fwd.x * 0.82;
-      const targetZ = this.player.position.z + fwd.z * 0.82;
+      const moveSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+
+      // Push ball slightly ahead on each running footstep for realistic dribbling cadence
+      if (this.player.consumeDribbleStepPulse() && moveSpeed > 1.2) {
+        this.dribblePushOffset = Math.min(0.65, 0.22 + moveSpeed * 0.045);
+        this.sound.playBounce(2.2);
+      }
+      this.dribblePushOffset = THREE.MathUtils.lerp(this.dribblePushOffset, 0, Math.min(1, 5.5 * dt));
+
+      const leadDist = 0.78 + this.dribblePushOffset;
+      const targetX = this.player.position.x + fwd.x * leadDist;
+      const targetZ = this.player.position.z + fwd.z * leadDist;
 
       this.ball.prevPosition.copy(this.ball.position);
-      this.ball.position.x = THREE.MathUtils.lerp(this.ball.position.x, targetX, Math.min(1, 18 * dt));
-      this.ball.position.z = THREE.MathUtils.lerp(this.ball.position.z, targetZ, Math.min(1, 18 * dt));
+      this.ball.position.x = THREE.MathUtils.lerp(this.ball.position.x, targetX, Math.min(1, 14 * dt));
+      this.ball.position.z = THREE.MathUtils.lerp(this.ball.position.z, targetZ, Math.min(1, 14 * dt));
       this.ball.position.y = BALL_RADIUS;
       this.ball.velocity.copy(this.player.velocity);
       this.ball.mesh.position.copy(this.ball.position);
 
-      const moveSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
-      if (moveSpeed > 0.05) {
-        const axis = new THREE.Vector3(this.player.velocity.z, 0, -this.player.velocity.x).normalize();
-        this.ball.mesh.rotateOnWorldAxis(axis, (moveSpeed * dt) / BALL_RADIUS);
+      const rollDx = this.ball.position.x - this.ball.prevPosition.x;
+      const rollDz = this.ball.position.z - this.ball.prevPosition.z;
+      const rollDist = Math.hypot(rollDx, rollDz);
+      if (rollDist > 0.001) {
+        const axis = new THREE.Vector3(rollDz, 0, -rollDx).normalize();
+        this.ball.mesh.rotateOnWorldAxis(axis, rollDist / BALL_RADIUS);
       }
     } else {
       this.ball.update(dt, {
         onBounce: (spd) => this.sound.playBounce(spd),
         onPostHit: () => {
           this.sound.playPostHit();
+          this.cameraShake = 0.24;
           this.showBanner('POST!', 'warn');
         },
       });
@@ -729,7 +778,7 @@ export class SoccerPracticeGame {
       }
     }
 
-    this.updateCamera(dt);
+    this.updateCamera(dt, sprint);
     this.renderer.render(this.scene, this.camera);
   };
 }
