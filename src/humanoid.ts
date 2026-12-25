@@ -30,56 +30,100 @@ export interface ArticulatedHuman {
   rightKnee: THREE.Group;
 }
 
+function createFabricBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle fabric weave
+  for (let y = 0; y < 256; y += 4) {
+    for (let x = 0; x < 256; x += 4) {
+      const v = (x + y) % 8 === 0 ? 142 : 114;
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  // Soft cloth fold creases
+  for (let i = 0; i < 12; i++) {
+    const grad = ctx.createLinearGradient(0, i * 22, 256, i * 22 + 18);
+    grad.addColorStop(0, 'rgba(255,255,255,0.0)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.12)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.1)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, i * 22, 256, 16);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+const sharedFabricBump = createFabricBumpTexture();
+
 function createJerseyTexture(kit: KitColors): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Base gradient
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
   grad.addColorStop(0, kit.primary);
+  grad.addColorStop(0.7, kit.secondary);
   grad.addColorStop(1, kit.secondary);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle vertical kit stripes
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-  for (let x = 0; x < 512; x += 32) {
-    ctx.fillRect(x, 0, 14, 512);
+  // Athletic jersey mesh panels & subtle vertical pinstripes
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  for (let x = 0; x < 512; x += 24) {
+    ctx.fillRect(x, 0, 8, 512);
   }
 
-  // Collar trim at top
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 512, 24);
+  // Collar trim
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 512, 22);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(0, 22, 512, 6);
 
-  // Back number (on cylinder UV, +Z back is around u=0.5 / x=256, front -Z is around u=0 / u=1)
-  // For LatheGeometry, phi=0 is +X, phi=PI/2 is -Z (front), phi=3PI/2 is +Z (back)
-  // u = phi / (2*PI): front = 0.25 (x=128), back = 0.75 (x=384)
+  // Subtle torso shading (pectoral & abdominal depth)
+  const chestShade = ctx.createRadialGradient(128, 170, 12, 128, 170, 110);
+  chestShade.addColorStop(0, 'rgba(255,255,255,0.12)');
+  chestShade.addColorStop(1, 'rgba(0,0,0,0.14)');
+  ctx.fillStyle = chestShade;
+  ctx.fillRect(40, 60, 180, 260);
+
+  // Back number (u = 0.75 -> x = 384)
   ctx.save();
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '900 138px system-ui, -apple-system, sans-serif';
+  ctx.font = '900 144px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0,0,0,0.35)';
-  ctx.shadowBlur = 8;
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 10;
   ctx.fillText(kit.number, 384, 255);
   ctx.restore();
 
-  // Small chest emblem on front-left (near x=156)
+  // Front crest emblem (u = 0.25 -> x = 128, left chest -> x = 160)
   ctx.save();
   ctx.fillStyle = '#facc15';
   ctx.beginPath();
-  ctx.arc(158, 150, 18, 0, Math.PI * 2);
+  ctx.arc(160, 146, 17, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.5;
   ctx.stroke();
   ctx.restore();
 
-  // Front sponsor-like subtle band
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillRect(88, 226, 80, 10);
+  // Sponsor mark on front
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.font = '800 22px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SOCCER 3D', 128, 228);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -88,60 +132,97 @@ function createJerseyTexture(kit: KitColors): THREE.CanvasTexture {
 
 function createFaceTexture(skinHex: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
   const c = new THREE.Color(skinHex);
   ctx.fillStyle = `#${c.getHexString()}`;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle cheek warmth & jaw shading
-  const shade = ctx.createLinearGradient(0, 0, 0, 256);
-  shade.addColorStop(0, 'rgba(255,255,255,0.08)');
-  shade.addColorStop(0.65, 'rgba(0,0,0,0.0)');
-  shade.addColorStop(1, 'rgba(70,35,20,0.16)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, 256, 256);
+  // Realistic skin subsurface-like tonal variation
+  const faceGrad = ctx.createLinearGradient(0, 60, 0, 470);
+  faceGrad.addColorStop(0, 'rgba(255, 235, 220, 0.12)');
+  faceGrad.addColorStop(0.5, 'rgba(210, 120, 95, 0.08)');
+  faceGrad.addColorStop(1, 'rgba(75, 42, 28, 0.22)');
+  ctx.fillStyle = faceGrad;
+  ctx.fillRect(0, 0, 512, 512);
 
-  // SphereGeometry UV: -Z (front face) is at u = 0.75 (x = 192)
-  const cx = 192;
+  // Front face center on SphereGeometry UV is u = 0.75 (x = 384)
+  const cx = 384;
+
+  // Subtle cheekbone & eye socket shading
+  [-28, 28].forEach((ox) => {
+    const socket = ctx.createRadialGradient(cx + ox, 248, 4, cx + ox, 248, 24);
+    socket.addColorStop(0, 'rgba(70, 35, 20, 0.18)');
+    socket.addColorStop(1, 'rgba(70, 35, 20, 0.0)');
+    ctx.fillStyle = socket;
+    ctx.fillRect(cx + ox - 26, 220, 52, 52);
+  });
 
   // Eyebrows
-  ctx.strokeStyle = '#241811';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#231710';
+  ctx.lineWidth = 6.5;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(cx - 20, 114);
-  ctx.quadraticCurveTo(cx - 12, 109, cx - 5, 113);
-  ctx.moveTo(cx + 5, 113);
-  ctx.quadraticCurveTo(cx + 12, 109, cx + 20, 114);
+  ctx.moveTo(cx - 42, 224);
+  ctx.quadraticCurveTo(cx - 26, 214, cx - 10, 222);
+  ctx.moveTo(cx + 10, 222);
+  ctx.quadraticCurveTo(cx + 26, 214, cx + 42, 224);
   ctx.stroke();
 
-  // Eyes (sclera + iris + pupil)
-  [-12, 12].forEach((ox) => {
-    ctx.fillStyle = '#ffffff';
+  // Detailed eyes
+  [-24, 24].forEach((ox) => {
+    ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
-    ctx.ellipse(cx + ox, 124, 6.2, 4.0, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + ox, 246, 12, 7.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#2c1d14';
+    ctx.fillStyle = '#3b2416';
     ctx.beginPath();
-    ctx.arc(cx + ox, 124, 3.0, 0, Math.PI * 2);
+    ctx.arc(cx + ox, 246, 5.8, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(cx + ox, 124, 1.5, 0, Math.PI * 2);
+    ctx.arc(cx + ox, 246, 3.0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Eye specular highlight
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx + ox - 2, 244, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Upper lash line
+    ctx.strokeStyle = '#1c120c';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx + ox, 248, 12, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
   });
 
-  // Mouth
-  ctx.strokeStyle = '#9b5848';
-  ctx.lineWidth = 3;
+  // Nose bridge shading
+  ctx.strokeStyle = 'rgba(110, 62, 42, 0.28)';
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.moveTo(cx - 9, 154);
-  ctx.quadraticCurveTo(cx, 158, cx + 9, 154);
+  ctx.moveTo(cx - 5, 250);
+  ctx.lineTo(cx - 7, 282);
+  ctx.moveTo(cx + 5, 250);
+  ctx.lineTo(cx + 7, 282);
+  ctx.stroke();
+
+  // Natural lips
+  ctx.fillStyle = 'rgba(165, 92, 78, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(cx, 314, 18, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(115, 58, 48, 0.65)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 17, 314);
+  ctx.quadraticCurveTo(cx, 318, cx + 17, 314);
   ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -152,16 +233,24 @@ function createFaceTexture(skinHex: number): THREE.CanvasTexture {
 function createSockTexture(sockColor: string, stripeColor: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
-  canvas.height = 128;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = sockColor;
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, 128, 256);
   ctx.fillStyle = stripeColor;
-  ctx.fillRect(0, 10, 128, 10);
-  ctx.fillRect(0, 26, 128, 8);
+  ctx.fillRect(0, 18, 128, 14);
+  ctx.fillRect(0, 40, 128, 10);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function createMuscularLimbGeometry(
+  profile: Array<[number, number]>,
+  segments = 20
+): THREE.LatheGeometry {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(r, y));
+  return new THREE.LatheGeometry(pts, segments);
 }
 
 export function createFootballer(kit: KitColors): ArticulatedHuman {
@@ -169,168 +258,238 @@ export function createFootballer(kit: KitColors): ArticulatedHuman {
 
   const jerseyMat = new THREE.MeshStandardMaterial({
     map: createJerseyTexture(kit),
-    roughness: 0.62,
-    metalness: 0.04,
+    bumpMap: sharedFabricBump,
+    bumpScale: 0.008,
+    roughness: 0.66,
+    metalness: 0.03,
   });
   const sleeveMat = new THREE.MeshStandardMaterial({
     color: kit.primary,
-    roughness: 0.62,
+    bumpMap: sharedFabricBump,
+    bumpScale: 0.006,
+    roughness: 0.66,
   });
   const shortsMat = new THREE.MeshStandardMaterial({
     color: kit.shorts,
-    roughness: 0.68,
+    bumpMap: sharedFabricBump,
+    bumpScale: 0.006,
+    roughness: 0.72,
   });
   const skinMat = new THREE.MeshStandardMaterial({
     color: kit.skin,
-    roughness: 0.52,
+    roughness: 0.48,
+    metalness: 0.02,
   });
   const faceMat = new THREE.MeshStandardMaterial({
     map: createFaceTexture(kit.skin),
-    roughness: 0.5,
+    roughness: 0.46,
+    metalness: 0.02,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: kit.hair,
-    roughness: 0.82,
+    roughness: 0.78,
   });
   const sockMat = new THREE.MeshStandardMaterial({
     map: createSockTexture(kit.socks, kit.sockStripe),
-    roughness: 0.72,
+    bumpMap: sharedFabricBump,
+    bumpScale: 0.005,
+    roughness: 0.76,
   });
   const bootMat = new THREE.MeshStandardMaterial({
     color: kit.boot,
-    roughness: 0.35,
-    metalness: 0.12,
+    roughness: 0.28,
+    metalness: 0.18,
   });
   const bootAccentMat = new THREE.MeshStandardMaterial({
     color: kit.bootAccent,
-    roughness: 0.35,
+    roughness: 0.25,
+    metalness: 0.2,
+  });
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.5,
   });
   const handMat = kit.hasGloves
-    ? new THREE.MeshStandardMaterial({ color: kit.gloveColor ?? 0xa3e635, roughness: 0.45 })
+    ? new THREE.MeshStandardMaterial({
+        color: kit.gloveColor ?? 0xa3e635,
+        roughness: 0.42,
+        metalness: 0.05,
+      })
     : skinMat;
 
-  // Pelvis (center of body, height ~0.94m)
+  // Pelvis (center height ~0.95m)
   const pelvis = new THREE.Group();
-  pelvis.position.set(0, 0.94, 0);
+  pelvis.position.set(0, 0.95, 0);
   root.add(pelvis);
 
-  const hipMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.12, 8, 16), shortsMat);
-  hipMesh.rotation.z = Math.PI / 2;
-  hipMesh.scale.set(0.85, 1.0, 0.78);
+  const hipGeo = createMuscularLimbGeometry([
+    [0.01, -0.09],
+    [0.145, -0.06],
+    [0.175, 0.0],
+    [0.165, 0.08],
+    [0.01, 0.11],
+  ], 24);
+  hipGeo.scale(1.12, 1.0, 0.76);
+  const hipMesh = new THREE.Mesh(hipGeo, shortsMat);
   hipMesh.castShadow = true;
   pelvis.add(hipMesh);
 
-  // Torso (athletic tapered V-shape using LatheGeometry)
+  // Torso (anatomical chest, lats, tapered waist)
   const torso = new THREE.Group();
   torso.position.set(0, 0.08, 0);
   pelvis.add(torso);
 
-  const torsoProfile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.16, 0.02),
-    new THREE.Vector2(0.155, 0.14), // waist
-    new THREE.Vector2(0.185, 0.32), // ribcage
-    new THREE.Vector2(0.215, 0.48), // chest / shoulders
-    new THREE.Vector2(0.16, 0.55),  // trapezius
-    new THREE.Vector2(0.075, 0.57), // neck base
-  ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 24);
-  // Flatten front-to-back slightly for realistic human chest depth
-  torsoGeo.scale(1.06, 1.0, 0.72);
+  const torsoGeo = createMuscularLimbGeometry([
+    [0.01, 0.0],
+    [0.16, 0.02],
+    [0.15, 0.12],  // waist
+    [0.172, 0.24], // obliques
+    [0.198, 0.36], // lower chest / lats
+    [0.222, 0.48], // broad chest & shoulders
+    [0.185, 0.54], // trapezius slope
+    [0.072, 0.57], // neck base
+  ], 28);
+  torsoGeo.scale(1.08, 1.0, 0.70);
   const torsoMesh = new THREE.Mesh(torsoGeo, jerseyMat);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   torso.add(torsoMesh);
 
-  // Neck
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, 0.12, 14), skinMat);
-  neck.position.set(0, 0.6, 0);
+  // Muscular neck
+  const neckGeo = createMuscularLimbGeometry([
+    [0.074, 0.0],
+    [0.06, 0.04],
+    [0.056, 0.1],
+    [0.059, 0.13],
+  ], 18);
+  const neck = new THREE.Mesh(neckGeo, skinMat);
+  neck.position.set(0, 0.55, 0);
   neck.castShadow = true;
   torso.add(neck);
 
   // Head group
   const head = new THREE.Group();
-  head.position.set(0, 0.75, 0);
+  head.position.set(0, 0.755, -0.005);
   torso.add(head);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.115, 22, 18), faceMat);
-  cranium.scale.set(0.92, 1.12, 1.0);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.112, 28, 24), faceMat);
+  cranium.scale.set(0.90, 1.13, 1.0);
   cranium.castShadow = true;
   head.add(cranium);
 
-  // Nose
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 8), skinMat);
-  nose.rotation.x = -Math.PI / 2.2;
-  nose.position.set(0, -0.01, -0.116);
+  // Sculpted jaw/chin
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 14), skinMat);
+  jaw.scale.set(0.92, 0.85, 0.95);
+  jaw.position.set(0, -0.068, -0.026);
+  head.add(jaw);
+
+  // Sculpted nose
+  const nose = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.026, 6, 10), skinMat);
+  nose.rotation.x = 0.25;
+  nose.position.set(0, -0.012, -0.106);
   head.add(nose);
 
   // Ears
-  [-0.105, 0.105].forEach((x) => {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 10), skinMat);
-    ear.scale.set(0.45, 1.2, 0.8);
-    ear.position.set(x, -0.005, 0.005);
+  [-0.101, 0.101].forEach((x) => {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), skinMat);
+    ear.scale.set(0.42, 1.25, 0.78);
+    ear.position.set(x, -0.006, 0.005);
     head.add(ear);
   });
 
-  // Sculpted athletic hair
+  // Layered realistic hair volume
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.121, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    new THREE.SphereGeometry(0.118, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
     hairMat
   );
-  hairCap.scale.set(0.94, 1.1, 1.04);
-  hairCap.position.set(0, 0.015, 0.01);
+  hairCap.scale.set(0.93, 1.12, 1.04);
+  hairCap.position.set(0, 0.018, 0.012);
   hairCap.castShadow = true;
   head.add(hairCap);
 
-  const hairFront = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.045, 0.075), hairMat);
-  hairFront.position.set(0, 0.095, -0.058);
-  hairFront.rotation.x = 0.25;
-  head.add(hairFront);
+  const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.088, 16, 12), hairMat);
+  hairCrown.scale.set(1.05, 0.52, 1.25);
+  hairCrown.position.set(0, 0.108, -0.012);
+  hairCrown.rotation.x = 0.12;
+  head.add(hairCrown);
 
-  // Helper to build articulated arm
+  // Build articulated muscular arm
   const buildArm = (side: -1 | 1): { shoulder: THREE.Group; elbow: THREE.Group } => {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * 0.245, 0.48, 0);
     torso.add(shoulder);
 
-    // Shoulder deltoid / sleeve cap
-    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), sleeveMat);
+    // Deltoid shoulder muscle
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 14), sleeveMat);
+    deltoid.scale.set(0.95, 1.08, 0.95);
     deltoid.castShadow = true;
     shoulder.add(deltoid);
 
-    // Short sleeve
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.054, 0.18, 14), sleeveMat);
-    sleeve.position.set(0, -0.09, 0);
+    // Fitted sleeve
+    const sleeveGeo = createMuscularLimbGeometry([
+      [0.056, -0.17],
+      [0.061, -0.08],
+      [0.065, 0.0],
+    ], 16);
+    const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
     sleeve.castShadow = true;
     shoulder.add(sleeve);
 
-    // Lower upper-arm (skin)
-    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.042, 0.14, 12), skinMat);
-    upperArm.position.set(0, -0.23, 0);
+    // Bicep / tricep contour
+    const upperArmGeo = createMuscularLimbGeometry([
+      [0.042, -0.29],
+      [0.051, -0.22],
+      [0.048, -0.15],
+    ], 16);
+    const upperArm = new THREE.Mesh(upperArmGeo, skinMat);
     upperArm.castShadow = true;
     shoulder.add(upperArm);
 
     // Elbow joint
     const elbow = new THREE.Group();
-    elbow.position.set(0, -0.29, 0);
+    elbow.position.set(0, -0.295, 0);
     shoulder.add(elbow);
 
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 10), skinMat);
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.041, 12, 12), skinMat);
     elbow.add(elbowJoint);
 
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.032, 0.25, 12), skinMat);
-    forearm.position.set(0, -0.13, 0);
+    // Tapered forearm
+    const forearmGeo = createMuscularLimbGeometry([
+      [0.030, -0.25],
+      [0.037, -0.15],
+      [0.044, -0.04],
+      [0.040, 0.0],
+    ], 16);
+    const forearm = new THREE.Mesh(forearmGeo, skinMat);
     forearm.castShadow = true;
     elbow.add(forearm);
 
-    // Hand or goalkeeper glove
-    const handGeo = kit.hasGloves
-      ? new THREE.BoxGeometry(0.075, 0.125, 0.055)
-      : new THREE.BoxGeometry(0.05, 0.095, 0.032);
-    const hand = new THREE.Mesh(handGeo, handMat);
-    hand.position.set(0, -0.29, -0.01);
-    hand.castShadow = true;
-    elbow.add(hand);
+    // Wrist & Hand / Goalkeeper Glove
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.28, -0.008);
+    elbow.add(handGroup);
+
+    if (kit.hasGloves) {
+      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.065, 8, 12), handMat);
+      palm.scale.set(0.95, 1.0, 0.65);
+      palm.castShadow = true;
+      handGroup.add(palm);
+
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.032, 6, 8), handMat);
+      thumb.position.set(-side * 0.038, 0.008, -0.012);
+      thumb.rotation.z = side * 0.55;
+      handGroup.add(thumb);
+    } else {
+      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.048, 8, 10), handMat);
+      palm.scale.set(0.92, 1.0, 0.58);
+      palm.castShadow = true;
+      handGroup.add(palm);
+
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.022, 6, 8), handMat);
+      thumb.position.set(-side * 0.024, 0.01, -0.01);
+      thumb.rotation.z = side * 0.5;
+      handGroup.add(thumb);
+    }
 
     return { shoulder, elbow };
   };
@@ -338,55 +497,76 @@ export function createFootballer(kit: KitColors): ArticulatedHuman {
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Helper to build articulated leg
+  // Build articulated muscular leg
   const buildLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.11, -0.03, 0);
+    hip.position.set(side * 0.112, -0.03, 0);
     pelvis.add(hip);
 
     // Shorts leg
-    const shortLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.078, 0.23, 14), shortsMat);
-    shortLeg.position.set(0, -0.11, 0);
+    const shortsLegGeo = createMuscularLimbGeometry([
+      [0.082, -0.22],
+      [0.088, -0.10],
+      [0.092, 0.0],
+    ], 18);
+    const shortLeg = new THREE.Mesh(shortsLegGeo, shortsMat);
     shortLeg.castShadow = true;
     hip.add(shortLeg);
 
-    // Muscular thigh (skin)
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.073, 0.058, 0.24, 14), skinMat);
-    thigh.position.set(0, -0.32, 0);
+    // Muscular quadriceps / hamstring thigh
+    const thighGeo = createMuscularLimbGeometry([
+      [0.056, -0.44],
+      [0.068, -0.34],
+      [0.078, -0.24],
+      [0.076, -0.18],
+    ], 18);
+    const thigh = new THREE.Mesh(thighGeo, skinMat);
     thigh.castShadow = true;
     hip.add(thigh);
 
     // Knee joint
     const knee = new THREE.Group();
-    knee.position.set(0, -0.44, 0);
+    knee.position.set(0, -0.445, 0);
     hip.add(knee);
 
-    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 12), skinMat);
+    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 14), skinMat);
+    kneeCap.scale.set(0.95, 1.0, 1.05);
     knee.add(kneeCap);
 
-    // Calf + football sock
-    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.04, 0.39, 14), sockMat);
-    sock.position.set(0, -0.21, 0);
+    // Sculpted calf muscle + football sock
+    const calfGeo = createMuscularLimbGeometry([
+      [0.037, -0.40], // ankle
+      [0.044, -0.29], // lower calf
+      [0.061, -0.16], // gastrocnemius bulge
+      [0.057, -0.06], // upper calf
+      [0.052, 0.0],
+    ], 18);
+    const sock = new THREE.Mesh(calfGeo, sockMat);
     sock.castShadow = true;
     knee.add(sock);
 
-    // Football boot (sleek shoe shape)
+    // Sleek sculpted football boot
     const bootGroup = new THREE.Group();
-    bootGroup.position.set(0, -0.43, -0.045);
+    bootGroup.position.set(0, -0.435, -0.05);
     knee.add(bootGroup);
 
-    const bootUpper = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.072, 0.24), bootMat);
-    bootUpper.castShadow = true;
-    bootGroup.add(bootUpper);
+    const bootBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.145, 10, 14), bootMat);
+    bootBody.rotation.x = Math.PI / 2;
+    bootBody.scale.set(1.06, 1.0, 0.78);
+    bootBody.castShadow = true;
+    bootGroup.add(bootBody);
 
-    const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), bootMat);
-    bootToe.scale.set(0.98, 0.72, 1.3);
-    bootToe.position.set(0, -0.005, -0.11);
-    bootGroup.add(bootToe);
+    const bootSole = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.14, 8, 12), soleMat);
+    bootSole.rotation.x = Math.PI / 2;
+    bootSole.scale.set(1.04, 1.0, 0.25);
+    bootSole.position.set(0, -0.028, 0);
+    bootGroup.add(bootSole);
 
-    const bootStripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.14), bootAccentMat);
-    bootStripe.position.set(0, 0.005, -0.01);
-    bootGroup.add(bootStripe);
+    const bootAccent = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.06, 8, 12), bootAccentMat);
+    bootAccent.rotation.x = Math.PI / 2;
+    bootAccent.scale.set(1.08, 1.0, 0.35);
+    bootAccent.position.set(0, 0.004, -0.01);
+    bootGroup.add(bootAccent);
 
     return { hip, knee };
   };

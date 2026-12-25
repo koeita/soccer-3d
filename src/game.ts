@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SoundManager } from './audio';
 import { SoccerBall } from './ball';
+import { Goalkeeper } from './keeper';
 import { createPitch, PitchEntities } from './pitch';
 import { Player } from './player';
 import { BALL_RADIUS, GOAL_CONFIG, KickType, PracticeMode } from './types';
@@ -13,6 +15,7 @@ export class SoccerPracticeGame {
 
   private player: Player;
   private ball: SoccerBall;
+  private keeper: Goalkeeper;
   private pitch: PitchEntities;
   private sound = new SoundManager();
 
@@ -25,7 +28,6 @@ export class SoccerPracticeGame {
   // Gameplay state
   private mode: PracticeMode = 'shoot';
   private keeperEnabled = true;
-  private keeperPhase = 0;
   private hasBall = false;
   private kickCooldown = 0;
   private goalScoredThisShot = false;
@@ -68,20 +70,20 @@ export class SoccerPracticeGame {
     this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x7cc4f8);
-    this.scene.fog = new THREE.Fog(0x7cc4f8, 55, 130);
+    this.scene.fog = new THREE.FogExp2(0xc7dff5, 0.0042);
 
     this.camera = new THREE.PerspectiveCamera(
       55,
       window.innerWidth / window.innerHeight,
       0.1,
-      200
+      300
     );
 
-    this.setupLights();
+    this.setupSkyAndLights();
 
     this.pitch = createPitch(this.scene);
     this.player = new Player(this.scene);
+    this.keeper = new Goalkeeper(this.scene);
     this.ball = new SoccerBall(this.scene);
 
     // Bind HUD elements
@@ -105,22 +107,46 @@ export class SoccerPracticeGame {
     this.animate();
   }
 
-  private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x166534, 0.85);
+  private setupSkyAndLights(): void {
+    // Physically-based atmospheric sky + IBL environment map
+    const sky = new Sky();
+    sky.scale.setScalar(450);
+    this.scene.add(sky);
+
+    const skyUniforms = sky.material.uniforms;
+    skyUniforms['turbidity'].value = 4.5;
+    skyUniforms['rayleigh'].value = 1.6;
+    skyUniforms['mieCoefficient'].value = 0.004;
+    skyUniforms['mieDirectionalG'].value = 0.82;
+
+    const sunPos = new THREE.Vector3();
+    const phi = THREE.MathUtils.degToRad(90 - 34); // Golden afternoon sun elevation
+    const theta = THREE.MathUtils.degToRad(145);
+    sunPos.setFromSphericalCoords(1, phi, theta);
+    skyUniforms['sunPosition'].value.copy(sunPos);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const skyEnvScene = new THREE.Scene();
+    skyEnvScene.add(sky.clone());
+    this.scene.environment = pmrem.fromScene(skyEnvScene, 0.04).texture;
+    this.scene.environmentIntensity = 0.65;
+    pmrem.dispose();
+
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1a472a, 0.72);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfffbeb, 1.35);
-    sun.position.set(22, 36, 18);
+    const sun = new THREE.DirectionalLight(0xfff5e4, 1.85);
+    sun.position.copy(sunPos).multiplyScalar(60);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 110;
-    const d = 36;
+    sun.shadow.camera.far = 140;
+    const d = 38;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.0004;
     this.scene.add(sun);
   }
 
@@ -198,7 +224,7 @@ export class SoccerPracticeGame {
 
     this.btnKeeper.addEventListener('click', () => {
       this.keeperEnabled = !this.keeperEnabled;
-      this.pitch.keeperGroup.visible = this.mode === 'shoot' && this.keeperEnabled;
+      this.keeper.setVisible(this.mode === 'shoot' && this.keeperEnabled);
       this.btnKeeper.textContent = this.keeperEnabled ? 'GK: ON' : 'GK: OFF';
       this.btnKeeper.classList.toggle('active', this.keeperEnabled);
     });
@@ -218,7 +244,8 @@ export class SoccerPracticeGame {
 
     const isShoot = mode === 'shoot';
     this.pitch.shootTarget.visible = isShoot;
-    this.pitch.keeperGroup.visible = isShoot && this.keeperEnabled;
+    this.keeper.setVisible(isShoot && this.keeperEnabled);
+    this.keeper.reset();
     this.btnKeeper.style.display = isShoot ? 'inline-block' : 'none';
 
     this.pitch.passTargets.forEach((t) => {
@@ -352,39 +379,12 @@ export class SoccerPracticeGame {
 
   private updateKeeper(dt: number): void {
     if (this.mode !== 'shoot' || !this.keeperEnabled) return;
-    this.keeperPhase += dt * 1.75;
-    const maxOffset = GOAL_CONFIG.width / 2 - 0.9;
-    const keeperX = Math.sin(this.keeperPhase) * maxOffset;
-    this.pitch.keeperGroup.position.x = keeperX;
-
-    // Subtle side-step & ready stance animation
-    const step = Math.sin(this.keeperPhase * 4);
-    const kh = this.pitch.keeperHuman;
-    kh.pelvis.position.y = 0.85 + Math.abs(step) * 0.03;
-    kh.leftHip.rotation.x = 0.22 + step * 0.14;
-    kh.rightHip.rotation.x = 0.22 - step * 0.14;
-    kh.leftShoulder.rotation.z = -0.58 - Math.abs(step) * 0.1;
-    kh.rightShoulder.rotation.z = 0.58 + Math.abs(step) * 0.1;
-
-    // Simple keeper save collision
-    const kx = this.pitch.keeperGroup.position.x;
-    const kz = this.pitch.keeperGroup.position.z;
-    const dx = this.ball.position.x - kx;
-    const dz = this.ball.position.z - kz;
-    if (
-      Math.abs(dx) < 0.72 &&
-      Math.abs(dz) < 0.45 &&
-      this.ball.position.y < 2.05 &&
-      this.ball.velocity.z < -2
-    ) {
-      this.ball.velocity.z = Math.abs(this.ball.velocity.z) * 0.45 + 3.5;
-      this.ball.velocity.x += (dx >= 0 ? 1 : -1) * 4.0;
-      this.ball.velocity.y = Math.max(2.0, this.ball.velocity.y * 0.5);
+    this.keeper.update(dt, this.ball, () => {
       this.streak = 0;
       this.updateScoreUI();
-      this.sound.playBounce(12);
-      this.showBanner('SAVED!', 'warn');
-    }
+      this.sound.playBounce(14);
+      this.showBanner('SUPER SAVE!', 'warn');
+    });
   }
 
   private checkShootModeGoal(): void {
