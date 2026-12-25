@@ -25,6 +25,15 @@ export class SoccerPracticeGame {
   private cameraPos = new THREE.Vector3(0, 4.8, -1.4);
   private cameraLookAt = new THREE.Vector3(0, 1.3, -12);
 
+  // Touch / Mobile input state
+  private joyInputX = 0;
+  private joyInputZ = 0;
+  private joySprint = false;
+  private joyPointerId: number | null = null;
+  private camTouchId: number | null = null;
+  private camLastX = 0;
+  private touchKickPointerId: number | null = null;
+
   // Gameplay state
   private mode: PracticeMode = 'shoot';
   private keeperEnabled = true;
@@ -190,7 +199,8 @@ export class SoccerPracticeGame {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    canvas.addEventListener('mousedown', (e) => {
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') return;
       if (e.button === 0) {
         this.startCharge('shoot');
       } else if (e.button === 2) {
@@ -198,7 +208,8 @@ export class SoccerPracticeGame {
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'mouse') return;
       if (e.button === 0 && this.chargingType === 'shoot') {
         this.releaseKick();
       } else if (e.button === 2 && this.chargingType === 'pass') {
@@ -235,6 +246,120 @@ export class SoccerPracticeGame {
       this.sound.muted = !this.sound.muted;
       this.btnMute.textContent = this.sound.muted ? '🔇 OFF' : '🔊 ON';
     });
+
+    this.bindTouchControls(canvas);
+  }
+
+  private bindTouchControls(canvas: HTMLCanvasElement): void {
+    const joyZone = document.getElementById('joystick-zone');
+    const joyBase = document.getElementById('joystick-base');
+    const joyKnob = document.getElementById('joystick-knob');
+    const btnTouchShoot = document.getElementById('btn-touch-shoot');
+    const btnTouchPass = document.getElementById('btn-touch-pass');
+
+    if (joyZone && joyBase && joyKnob) {
+      const maxRadius = 42;
+
+      const updateJoystick = (clientX: number, clientY: number) => {
+        const rect = joyBase.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = clientX - cx;
+        const dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        const clamped = Math.min(dist, maxRadius);
+        const angle = Math.atan2(dy, dx);
+        const kx = Math.cos(angle) * clamped;
+        const ky = Math.sin(angle) * clamped;
+
+        joyKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+        this.joyInputX = kx / maxRadius;
+        this.joyInputZ = ky / maxRadius;
+        this.joySprint = clamped >= maxRadius * 0.82;
+      };
+
+      const resetJoystick = () => {
+        this.joyPointerId = null;
+        this.joyInputX = 0;
+        this.joyInputZ = 0;
+        this.joySprint = false;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      };
+
+      joyZone.addEventListener('pointerdown', (e) => {
+        if (this.joyPointerId !== null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.joyPointerId = e.pointerId;
+        joyZone.setPointerCapture(e.pointerId);
+        updateJoystick(e.clientX, e.clientY);
+      });
+
+      joyZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        e.preventDefault();
+        updateJoystick(e.clientX, e.clientY);
+      });
+
+      joyZone.addEventListener('pointerup', (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        resetJoystick();
+      });
+
+      joyZone.addEventListener('pointercancel', (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        resetJoystick();
+      });
+    }
+
+    const bindKickButton = (btn: HTMLElement | null, type: KickType) => {
+      if (!btn) return;
+
+      const release = (e: PointerEvent) => {
+        if (e.pointerId !== this.touchKickPointerId) return;
+        this.touchKickPointerId = null;
+        btn.classList.remove('pressed');
+        if (this.chargingType === type) {
+          this.releaseKick();
+        }
+      };
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.touchKickPointerId = e.pointerId;
+        btn.setPointerCapture(e.pointerId);
+        btn.classList.add('pressed');
+        this.startCharge(type);
+      });
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+    };
+
+    bindKickButton(btnTouchShoot, 'shoot');
+    bindKickButton(btnTouchPass, 'pass');
+
+    // Swipe on canvas to rotate camera on touch devices
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      if (this.camTouchId !== null) return;
+      this.camTouchId = e.pointerId;
+      this.camLastX = e.clientX;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.camTouchId) return;
+      const dx = e.clientX - this.camLastX;
+      this.camLastX = e.clientX;
+      this.cameraYaw -= dx * 0.008;
+    });
+
+    const endCamTouch = (e: PointerEvent) => {
+      if (e.pointerId !== this.camTouchId) return;
+      this.camTouchId = null;
+    };
+    window.addEventListener('pointerup', endCamTouch);
+    window.addEventListener('pointercancel', endCamTouch);
   }
 
   private setMode(mode: PracticeMode): void {
@@ -330,7 +455,8 @@ export class SoccerPracticeGame {
     const dir = this.player.getForwardVector();
     const strafeLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const strafeRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const curveSpin = (strafeLeft ? 1 : 0) - (strafeRight ? 1 : 0);
+    const keyCurve = (strafeLeft ? 1 : 0) - (strafeRight ? 1 : 0);
+    const curveSpin = keyCurve !== 0 ? keyCurve : -this.joyInputX;
 
     if (type === 'shoot') {
       const speed = 15 + power * 21;
@@ -499,14 +625,14 @@ export class SoccerPracticeGame {
     requestAnimationFrame(this.animate);
     const dt = Math.min(this.clock.getDelta(), 0.05);
 
-    // Input vector
-    let moveX = 0;
-    let moveZ = 0;
+    // Input vector (keyboard + mobile virtual joystick)
+    let moveX = this.joyInputX;
+    let moveZ = this.joyInputZ;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
-    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.joySprint;
 
     this.player.update(dt, moveX, moveZ, this.cameraYaw, sprint);
 

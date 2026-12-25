@@ -3,6 +3,8 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 html,
@@ -11,6 +13,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
   background: #0b1622;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #f8fafc;
@@ -214,4 +217,143 @@ kbd {
   font-size: 0.72rem;
   font-weight: 700;
   margin-right: 3px;
+}
+
+/* Mobile Touch Controls */
+.mobile-controls {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 20px calc(22px + env(safe-area-inset-bottom, 0px));
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.joystick-zone {
+  width: 138px;
+  height: 138px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joystick-base {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.45);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joystick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f8fafc, #94a3b8);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  transform: translate(0px, 0px);
+  pointer-events: none;
+}
+
+.mobile-action-buttons {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-btn {
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  touch-action: none;
+  transition: transform 0.08s ease, filter 0.08s ease;
+}
+
+.touch-btn:active,
+.touch-btn.pressed {
+  transform: scale(0.92);
+  filter: brightness(1.18);
+}
+
+.touch-shoot {
+  width: 88px;
+  height: 88px;
+  font-size: 0.95rem;
+  background: radial-gradient(circle at 30% 30%, rgba(16, 185, 129, 0.92), rgba(5, 150, 105, 0.85));
+}
+
+.touch-pass {
+  width: 72px;
+  height: 72px;
+  font-size: 0.84rem;
+  margin-bottom: 6px;
+  background: radial-gradient(circle at 30% 30%, rgba(56, 189, 248, 0.92), rgba(2, 132, 199, 0.85));
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 900px) {
+  .mobile-controls {
+    display: flex;
+  }
+
+  .controls-help {
+    display: none;
+  }
+
+  .hud-top {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  .mode-btn,
+  .action-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+
+  .scoreboard {
+    padding: 5px 12px;
+    gap: 12px;
+  }
+
+  .stat {
+    min-width: 44px;
+  }
+
+  .stat-value {
+    font-size: 1.05rem;
+  }
+
+  .hud-bottom {
+    bottom: auto;
+    top: calc(74px + env(safe-area-inset-top, 0px));
+  }
+
+  .power-wrapper {
+    width: min(220px, 60vw);
+    padding: 6px 10px;
+  }
+
+  .banner {
+    font-size: 1.35rem;
+    padding: 10px 20px;
+  }
 }
